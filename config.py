@@ -1,8 +1,16 @@
 import os
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
-ADMIN_ID = int(os.getenv("ADMIN_ID", "9026863337"))
+ADMIN_ID = int(os.getenv("ADMIN_ID", "8092723974"))
 ADMIN_PIN = os.environ["ADMIN_PIN"]
+
+DASH_ADDRESS = os.getenv(
+    "DASH_ADDRESS",
+    "XrNmF7NxwcaBjnJYEMWvm6tQM57TPNGDet"
+).strip()
+
+DASH_CONFIRMATIONS = int(os.getenv("DASH_CONFIRMATIONS", "1"))
+DATABASE = os.getenv("DB_PATH", "shop_new.db")
 
 NOWPAYMENTS_API_KEY = os.environ["NOWPAYMENTS_API_KEY"]
 NOWPAYMENTS_IPN_SECRET = os.environ["NOWPAYMENTS_IPN_SECRET"]
