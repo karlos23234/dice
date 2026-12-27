@@ -1,7 +1,7 @@
 import os
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
-ADMIN_ID = int(os.getenv("ADMIN_ID", "8092723974"))
+ADMIN_ID = int(os.getenv("ADMIN_ID", "9026863337"))
 ADMIN_PIN = os.environ["ADMIN_PIN"]
 
 DASH_ADDRESS = os.getenv(
