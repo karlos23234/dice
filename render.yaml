@@ -1,34 +1,28 @@
 
 services:
-  - type: worker
-    name: dash-shop
+  - type: web
+    name: limonshop
     runtime: python
     plan: starter
-
-    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    buildCommand: pip install -r requirements.txt
     startCommand: python bot.py
-
-    envVars:
-      - key: PYTHON_VERSION
-        value: 3.12.10
-      - key: BOT_TOKEN
-        sync: false
-      - key: ADMIN_PASSWORD
-        sync: false
-      - key: ADMIN_IDS
-        sync: false
-      - key: DASH_ADDRESS
-        sync: false
-      - key: DASH_RPC_URL
-        sync: false
-      - key: DASH_RPC_USER
-        sync: false
-      - key: DASH_RPC_PASSWORD
-        sync: false
-      - key: DB_PATH
-        value: /var/data/shop.db
-
+    healthCheckPath: /
     disk:
-      name: dash-shop-data
+      name: limonshop-data
       mountPath: /var/data
       sizeGB: 1
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_ID
+        value: "8092723974"
+      - key: ADMIN_PIN
+        sync: false
+      - key: NOWPAYMENTS_API_KEY
+        sync: false
+      - key: NOWPAYMENTS_IPN_SECRET
+        sync: false
+      - key: BASE_URL
+        sync: false
+      - key: DATABASE
+        value: /var/data/shop.db
