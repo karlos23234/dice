@@ -17,6 +17,7 @@ from aiogram.filters import Command
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import BufferedInputFile
 
 from aiogram.types import (
     Message,
@@ -896,15 +897,28 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
         address = payment["pay_address"]
         dash_amount = float(payment["pay_amount"])
 
-        await save_payment(
+                await save_payment(
             order_id,
             payment_id,
             address,
             dash_amount
         )
 
+        qr = qr_photo(address, dash_amount)
+
+        if isinstance(qr, bytes):
+            photo = BufferedInputFile(
+                qr,
+                filename="dash_qr.png"
+            )
+        else:
+            photo = BufferedInputFile(
+                qr.getvalue(),
+                filename="dash_qr.png"
+            )
+
         await call.message.answer_photo(
-            qr_photo(address, dash_amount),
+            photo=photo,
             caption=(
                 "💎 DASH ՎՃԱՐՈՒՄ\n\n"
                 f"🧾 Պատվեր №{order_id}\n"
@@ -938,7 +952,6 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
         await state.clear()
 
     except Exception as error:
-
         logger.exception("PAYMENT ERROR")
 
         error_text = str(error)
