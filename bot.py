@@ -1289,6 +1289,10 @@ async def upload_district_select(
     state: FSMContext
 ):
 
+    print("UPLOAD DISTRICT HANDLER WORKING!")
+    print("CALLBACK:", call.data)
+    print("STATE:", await state.get_state())
+
     if not await admin_check(call):
         return
 
@@ -1297,7 +1301,7 @@ async def upload_district_select(
     data = await state.get_data()
 
     if district not in CITIES.get(data.get("city"), []):
-        await call.answer("Սխալ համայնք։")
+        await call.answer("Սխալ համայնք։", show_alert=True)
         return
 
     await state.update_data(
