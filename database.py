@@ -1,3 +1,4 @@
+
 import aiosqlite
 from datetime import datetime, timedelta, timezone
 
@@ -20,9 +21,9 @@ async def init_db():
                 city TEXT NOT NULL,
                 district TEXT NOT NULL,
                 price REAL NOT NULL,
+                weight REAL DEFAULT 0.5,
                 status TEXT DEFAULT 'available',
-                created_at TEXT NOT NULL,
-                weight REAL DEFAULT 0.5
+                created_at TEXT NOT NULL
             )
         """)
 
@@ -91,19 +92,18 @@ async def init_db():
             )
         """)
 
-        # Հին տվյալների բազայի համար
-        try:
-            await db.execute("""
-                ALTER TABLE inventory
-                ADD COLUMN weight REAL DEFAULT 0.5
-            """)
-        except Exception:
-            pass
-
         await db.execute("""
             CREATE INDEX IF NOT EXISTS idx_inventory_location
             ON inventory(city, district, status)
         """)
+
+        # Ավելացնում ենք weight դաշտը հին բազայում
+        try:
+            await db.execute(
+                "ALTER TABLE inventory ADD COLUMN weight REAL DEFAULT 0.5"
+            )
+        except aiosqlite.OperationalError:
+            pass
 
         await db.commit()
 
@@ -124,29 +124,16 @@ async def balance(user_id):
             row = await cur.fetchone()
             return float(row[0]) if row else 0.0
 
-async def add_inventory(
-    file_ids,
-    city,
-    district,
-    price,
-    weight=0.5
-):
+async def add_inventory(file_ids, city, district, price, weight=0.5):
     now = datetime.now(timezone.utc).isoformat()
 
     async with aiosqlite.connect(DATABASE) as db:
         for file_id in file_ids:
             await db.execute("""
                 INSERT INTO inventory
-                (file_id, city, district, price, created_at, weight)
+                (file_id, city, district, price, weight, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
-            """, (
-                file_id,
-                city,
-                district,
-                price,
-                now,
-                weight
-            ))
+            """, (file_id, city, district, price, weight, now))
 
         await db.commit()
 
@@ -267,14 +254,12 @@ async def finish_order(payment_id, txid=""):
         user_id, city, district, total, _ = order
 
         await db.execute("""
-            UPDATE orders
-            SET status='paid', txid=?, paid_at=?
+            UPDATE orders SET status='paid', txid=?, paid_at=?
             WHERE id=?
         """, (txid, now, order_id))
 
         await db.execute("""
-            UPDATE payments
-            SET status='finished'
+            UPDATE payments SET status='finished'
             WHERE payment_id=?
         """, (str(payment_id),))
 
@@ -361,6 +346,13 @@ async def inventory_report():
 async def get_admin_pin(default_pin):
     async with aiosqlite.connect(DATABASE) as db:
         await db.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
+
+        await db.execute("""
             INSERT OR IGNORE INTO settings(key, value)
             VALUES('admin_pin', ?)
         """, (str(default_pin),))
@@ -377,6 +369,13 @@ async def get_admin_pin(default_pin):
 
 async def set_admin_pin(new_pin):
     async with aiosqlite.connect(DATABASE) as db:
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
+
         await db.execute("""
             INSERT OR REPLACE INTO settings(key, value)
             VALUES('admin_pin', ?)
