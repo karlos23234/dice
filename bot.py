@@ -97,6 +97,7 @@ class Shop(StatesGroup):
     selecting = State()
 
     admin_pin = State()
+    change_admin_pin = State()
 
     upload_city = State()
     upload_district = State()
