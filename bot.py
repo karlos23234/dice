@@ -853,11 +853,30 @@ async def upload_district_select(call: CallbackQuery, state: FSMContext):
     await call.message.answer(
         "⚖️ Ընտրեք քաշը։",
         reply_markup=keyboard([
-            ("0.5 կգ", "uploadweight:0.5G"),
-            ("1 կգ", "uploadweight:1G"),
+            ("0.5 կգ", "uploadweight:0.5kg"),
+            ("1 կգ", "uploadweight:1kg"),
         ], columns=2),
     )
     await state.set_state(Shop.upload_weight)
+    await call.answer()
+
+
+@dp.callback_query(Shop.upload_weight, F.data.startswith("uploadweight:"))
+async def upload_weight_select(call: CallbackQuery, state: FSMContext):
+    if not await admin_check(call):
+        return
+    raw_weight = call.data.split(":", 1)[1].strip().lower().replace(",", ".")
+    weight = ALLOWED_WEIGHTS.get(raw_weight)
+    if not weight:
+        await call.answer(f"Սխալ քաշ՝ {raw_weight}", show_alert=True)
+        return
+    await state.update_data(weight=weight)
+    await state.set_state(Shop.upload_price)
+    await call.message.answer(
+        f"⚖️ Քաշ՝ {weight}\n"
+        "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\n"
+        "Օրինակ՝ 0.50"
+    )
     await call.answer()
 
 
