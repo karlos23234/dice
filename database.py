@@ -72,6 +72,11 @@ async def init_db():
             CREATE INDEX IF NOT EXISTS idx_inventory_location
             ON inventory(city, district, status)
         """)
+        await db.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_txid_unique
+            ON orders(lower(txid))
+            WHERE txid IS NOT NULL AND txid != '' AND status = 'paid'
+        """)
         await db.commit()
 
 
@@ -195,8 +200,34 @@ async def save_payment(order_id, payment_id, address, amount):
         await db.commit()
 
 
+async def get_pending_order(order_id: int, user_id: int):
+    async with aiosqlite.connect(DATABASE) as db:
+        async with db.execute(
+            """
+            SELECT id, city, district, total, pay_amount, status
+            FROM orders
+            WHERE id=? AND user_id=?
+            """,
+            (order_id, user_id),
+        ) as cur:
+            return await cur.fetchone()
+
+
+async def is_txid_used(txid: str) -> bool:
+    clean = (txid or "").strip().lower()
+    if not clean:
+        return False
+    async with aiosqlite.connect(DATABASE) as db:
+        async with db.execute(
+            "SELECT 1 FROM orders WHERE lower(txid)=? AND status='paid'",
+            (clean,),
+        ) as cur:
+            return (await cur.fetchone()) is not None
+
+
 async def finish_order_by_id(order_id, txid=""):
     now = datetime.now(timezone.utc).isoformat()
+    clean_txid = (txid or "").strip().lower()
     async with aiosqlite.connect(DATABASE) as db:
         await db.execute("BEGIN IMMEDIATE")
         async with db.execute("""
@@ -214,7 +245,7 @@ async def finish_order_by_id(order_id, txid=""):
         await db.execute("""
             UPDATE orders SET status='paid', txid=?, paid_at=?
             WHERE id=?
-        """, (txid, now, order_id))
+        """, (clean_txid, now, order_id))
         await db.execute("""
             UPDATE payments SET status='finished'
             WHERE order_id=?
