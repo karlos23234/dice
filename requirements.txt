@@ -1,5 +1,5 @@
-aiogram>=3.25.0
-aiosqlite>=0.21.0
-aiohttp>=3.13.0
-python-dotenv>=1.1.1
-qrcode[pil]>=8.2
+aiogram==3.22.0
+aiohttp
+aiosqlite
+qrcode[pil]
+Pillow
