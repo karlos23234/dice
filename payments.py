@@ -16,60 +16,74 @@ async def get_dash_price():
         async with session.get(url) as response:
             response.raise_for_status()
             data = await response.json()
-            return float(data["dash"]["usd"])
+            return Decimal(str(data["dash"]["usd"]))
 
 
 def calculate_dash(usd, price):
-    return float(
-        (Decimal(str(usd)) / Decimal(str(price))).quantize(
-            Decimal("0.00000001"),
-            rounding=ROUND_UP
-        )
-    )
+    return (
+        Decimal(str(usd)) / Decimal(str(price))
+    ).quantize(Decimal("0.00000001"), rounding=ROUND_UP)
 
 
-async def check_dash_payment(address, expected_amount):
-    rpc_url = os.getenv("DASH_RPC_URL")
-    rpc_user = os.getenv("DASH_RPC_USER")
-    rpc_password = os.getenv("DASH_RPC_PASSWORD")
-
-    if not all([rpc_url, rpc_user, rpc_password]):
-        return None
+async def rpc_call(method, params=None):
+    url = os.environ["DASH_RPC_URL"]
+    user = os.environ["DASH_RPC_USER"]
+    password = os.environ["DASH_RPC_PASSWORD"]
 
     payload = {
         "jsonrpc": "1.0",
-        "id": "shop",
-        "method": "listtransactions",
-        "params": ["*", 1000, 0, True]
+        "id": "dash-shop",
+        "method": method,
+        "params": params or []
     }
 
     timeout = aiohttp.ClientTimeout(total=20)
 
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.post(
-            rpc_url,
+            url,
             json=payload,
-            auth=aiohttp.BasicAuth(rpc_user, rpc_password),
-            timeout=timeout
+            auth=aiohttp.BasicAuth(user, password)
         ) as response:
             response.raise_for_status()
-            result = await response.json()
+            data = await response.json()
 
-    if result.get("error"):
-        raise RuntimeError("DASH RPC error")
+    if data.get("error"):
+        raise RuntimeError(str(data["error"]))
 
-    confirmations_needed = int(
-        os.getenv("DASH_CONFIRMATIONS", "6")
+    return data.get("result")
+
+
+async def check_payment(address, amount, created_at):
+    transactions = await rpc_call(
+        "listtransactions",
+        ["*", 1000, 0, True]
     )
 
-    for tx in result.get("result", []):
-        if (
-            tx.get("category") == "receive"
-            and tx.get("address") == address
-            and tx.get("confirmations", 0) >= confirmations_needed
-            and Decimal(str(tx.get("amount", 0)))
-                == Decimal(str(expected_amount))
-        ):
-            return tx.get("txid")
+    confirmations = int(os.getenv("DASH_CONFIRMATIONS", "6"))
+    expected = Decimal(str(amount))
+
+    for tx in transactions:
+        if tx.get("category") != "receive":
+            continue
+
+        if tx.get("address") != address:
+            continue
+
+        if int(tx.get("time", 0)) < int(created_at):
+            continue
+
+        if int(tx.get("confirmations", 0)) < confirmations:
+            continue
+
+        received = Decimal(str(tx.get("amount", 0)))
+
+        if received != expected:
+            continue
+
+        txid = tx.get("txid")
+
+        if txid:
+            return txid
 
     return None
