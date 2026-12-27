@@ -905,7 +905,6 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
 
         await call.message.answer_photo(
             qr_photo(address, dash_amount),
-
             caption=(
                 "💎 DASH ՎՃԱՐՈՒՄ\n\n"
                 f"🧾 Պատվեր №{order_id}\n"
@@ -917,45 +916,43 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
                 "📷 Սկանավորեք QR կոդը։\n"
                 "Վճարումը կհաստատվի ավտոմատ։"
             ),
-
             parse_mode="Markdown",
-
             reply_markup=keyboard([
                 ("📋 Պատճենել հասցեն", f"copy:{order_id}"),
                 ("❌ Չեղարկել պատվերը", f"cancel:{order_id}")
             ])
         )
 
-                   await notify_admin(
-                (
-                    "🛍 ՆՈՐ ՊԱՏՎԵՐ\n\n"
-                    f"№{order_id}\n"
-                    f"Հաճախորդ՝ {call.from_user.id}\n"
-                    f"Համայնք՝ {data['district']}\n"
-                    f"Նկարներ՝ {len(items)}\n"
-                    f"Գումար՝ {total:.2f}$\n"
-                    f"DASH՝ {dash_amount:.8f}"
-                )
+        await notify_admin(
+            (
+                "🛍 ՆՈՐ ՊԱՏՎԵՐ\n\n"
+                f"№{order_id}\n"
+                f"Հաճախորդ՝ {call.from_user.id}\n"
+                f"Համայնք՝ {data['district']}\n"
+                f"Նկարներ՝ {len(items)}\n"
+                f"Գումար՝ {total:.2f}$\n"
+                f"DASH՝ {dash_amount:.8f}"
+            )
+        )
+
+        await state.clear()
+
+    except Exception as error:
+
+        logger.exception("PAYMENT ERROR")
+
+        error_text = str(error)
+
+        if order_id:
+            await cancel_order(
+                order_id,
+                call.from_user.id
             )
 
-            await state.clear()
-
-        except Exception as error:
-
-            logger.exception("PAYMENT ERROR")
-
-            error_text = str(error)
-
-            if order_id:
-                await cancel_order(
-                    order_id,
-                    call.from_user.id
-                )
-
-            await call.message.answer(
-                "⚠️ DASH վճարումը չստացվեց։\n\n"
-                f"Պատճառը՝ {error_text[:250]}"
-            )
+        await call.message.answer(
+            "⚠️ DASH վճարումը չստացվեց։\n\n"
+            f"Պատճառը՝ {error_text[:250]}"
+        )
 
 
 # =================================
