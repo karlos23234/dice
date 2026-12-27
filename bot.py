@@ -90,9 +90,7 @@ CITIES = {
 # =================================
 # FSM
 # =================================
-
-class Shop(StatesGroup)
-upload_weight = State()
+class Shop(StatesGroup):
     city = State()
     district = State()
     selecting = State()
@@ -102,9 +100,9 @@ upload_weight = State()
 
     upload_city = State()
     upload_district = State()
+    upload_weight = State()
     upload_price = State()
     upload_photos = State()
-
 # =================================
 # KEYBOARDS
 # =================================
