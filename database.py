@@ -96,12 +96,14 @@ async def init_db():
             CREATE INDEX IF NOT EXISTS idx_inventory_location
             ON inventory(city, district, status)
         """)
-            try:
+         try:
             await db.execute(
                 "ALTER TABLE inventory ADD COLUMN weight REAL DEFAULT 0.5"
             )
         except Exception:
             pass
+
+        await db.commit()
             
         
 
