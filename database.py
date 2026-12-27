@@ -1,9 +1,7 @@
-
 import aiosqlite
 from datetime import datetime, timedelta, timezone
 
 from config import DATABASE
-
 
 async def init_db():
     async with aiosqlite.connect(DATABASE) as db:
@@ -23,7 +21,8 @@ async def init_db():
                 district TEXT NOT NULL,
                 price REAL NOT NULL,
                 status TEXT DEFAULT 'available',
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                weight REAL DEFAULT 0.5
             )
         """)
 
@@ -92,23 +91,21 @@ async def init_db():
             )
         """)
 
+        # Հին տվյալների բազայի համար
+        try:
+            await db.execute("""
+                ALTER TABLE inventory
+                ADD COLUMN weight REAL DEFAULT 0.5
+            """)
+        except Exception:
+            pass
+
         await db.execute("""
             CREATE INDEX IF NOT EXISTS idx_inventory_location
             ON inventory(city, district, status)
         """)
-         try:
-            await db.execute(
-                "ALTER TABLE inventory ADD COLUMN weight REAL DEFAULT 0.5"
-            )
-        except Exception:
-            pass
 
         await db.commit()
-            
-        
-
-        await db.commit()
-
 
 async def add_user(user_id):
     async with aiosqlite.connect(DATABASE) as db:
@@ -117,7 +114,6 @@ async def add_user(user_id):
             (user_id,)
         )
         await db.commit()
-
 
 async def balance(user_id):
     async with aiosqlite.connect(DATABASE) as db:
@@ -128,20 +124,31 @@ async def balance(user_id):
             row = await cur.fetchone()
             return float(row[0]) if row else 0.0
 
-
-async def add_inventory(file_ids, city, district, price):
+async def add_inventory(
+    file_ids,
+    city,
+    district,
+    price,
+    weight=0.5
+):
     now = datetime.now(timezone.utc).isoformat()
 
     async with aiosqlite.connect(DATABASE) as db:
         for file_id in file_ids:
             await db.execute("""
                 INSERT INTO inventory
-                (file_id, city, district, price, created_at)
-                VALUES (?, ?, ?, ?, ?)
-            """, (file_id, city, district, price, now))
+                (file_id, city, district, price, created_at, weight)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                file_id,
+                city,
+                district,
+                price,
+                now,
+                weight
+            ))
 
         await db.commit()
-
 
 async def get_districts(city):
     async with aiosqlite.connect(DATABASE) as db:
@@ -154,27 +161,24 @@ async def get_districts(city):
         """, (city,)) as cur:
             return await cur.fetchall()
 
-
 async def get_inventory(city, district):
     async with aiosqlite.connect(DATABASE) as db:
         async with db.execute("""
-            SELECT id, file_id, price
+            SELECT id, file_id, price, weight
             FROM inventory
             WHERE city=? AND district=? AND status='available'
             ORDER BY id
         """, (city, district)) as cur:
             return await cur.fetchall()
 
-
 async def get_inventory_item(item_id):
     async with aiosqlite.connect(DATABASE) as db:
         async with db.execute("""
-            SELECT id, file_id, city, district, price
+            SELECT id, file_id, city, district, price, weight
             FROM inventory
             WHERE id=? AND status='available'
         """, (item_id,)) as cur:
             return await cur.fetchone()
-
 
 async def create_order(user_id, city, district, items):
     now = datetime.now(timezone.utc).isoformat()
@@ -218,7 +222,6 @@ async def create_order(user_id, city, district, items):
 
     return order_id, total
 
-
 async def save_payment(order_id, payment_id, address, amount):
     async with aiosqlite.connect(DATABASE) as db:
         await db.execute("""
@@ -232,7 +235,6 @@ async def save_payment(order_id, payment_id, address, amount):
         """, (str(payment_id), amount, order_id))
 
         await db.commit()
-
 
 async def finish_order(payment_id, txid=""):
     now = datetime.now(timezone.utc).isoformat()
@@ -265,12 +267,14 @@ async def finish_order(payment_id, txid=""):
         user_id, city, district, total, _ = order
 
         await db.execute("""
-            UPDATE orders SET status='paid', txid=?, paid_at=?
+            UPDATE orders
+            SET status='paid', txid=?, paid_at=?
             WHERE id=?
         """, (txid, now, order_id))
 
         await db.execute("""
-            UPDATE payments SET status='finished'
+            UPDATE payments
+            SET status='finished'
             WHERE payment_id=?
         """, (str(payment_id),))
 
@@ -290,7 +294,6 @@ async def finish_order(payment_id, txid=""):
         await db.commit()
         return user_id
 
-
 async def get_order_items(order_id):
     async with aiosqlite.connect(DATABASE) as db:
         async with db.execute("""
@@ -299,7 +302,6 @@ async def get_order_items(order_id):
             WHERE order_id=?
         """, (order_id,)) as cur:
             return await cur.fetchall()
-
 
 async def cancel_order(order_id, user_id):
     async with aiosqlite.connect(DATABASE) as db:
@@ -330,7 +332,6 @@ async def cancel_order(order_id, user_id):
         await db.commit()
         return True
 
-
 async def sales_report(days):
     since = (
         datetime.now(timezone.utc) - timedelta(days=days)
@@ -343,7 +344,6 @@ async def sales_report(days):
             WHERE created_at >= ?
         """, (since,)) as cur:
             return await cur.fetchone()
-
 
 async def inventory_report():
     async with aiosqlite.connect(DATABASE) as db:
@@ -358,16 +358,8 @@ async def inventory_report():
         """) as cur:
             return await cur.fetchall()
 
-
 async def get_admin_pin(default_pin):
     async with aiosqlite.connect(DATABASE) as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            )
-        """)
-
         await db.execute("""
             INSERT OR IGNORE INTO settings(key, value)
             VALUES('admin_pin', ?)
@@ -383,16 +375,8 @@ async def get_admin_pin(default_pin):
 
         return row[0] if row else str(default_pin)
 
-
 async def set_admin_pin(new_pin):
     async with aiosqlite.connect(DATABASE) as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            )
-        """)
-
         await db.execute("""
             INSERT OR REPLACE INTO settings(key, value)
             VALUES('admin_pin', ?)
