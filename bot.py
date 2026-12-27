@@ -72,6 +72,9 @@ def keyboard(items):
 
 def main_menu():
     buttons = [
+        
+def main_menu():
+    buttons = [
         ("🛍 Նոր պատվեր", "new_order"),
         ("💰 Իմ հաշվեկշիռը", "balance"),
         ("🧾 Իմ պատվերները", "my_orders"),
@@ -93,7 +96,7 @@ def admin_menu():
         ("💰 Հաճախորդի հաշվեկշիռ", "admin_balance")
     ])
 
-    ])
+
 def qr_photo(address, amount):
     payload = f"dash:{address}?amount={amount}"
     qr = qrcode.make(payload)
@@ -102,6 +105,7 @@ def qr_photo(address, amount):
     qr.save(image, format="PNG")
     image.seek(0)
     return image
+
 
 async def api_request(method, endpoint, payload=None):
     headers = {
