@@ -61,7 +61,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
-logger = logging.getLogger("LimonShop")
+logger = logging.getLogger("@DarthVaderTM_Bot")
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
@@ -137,7 +137,7 @@ def keyboard(items, columns=1):
 def main_menu():
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🛍 Գնել ապրանք", callback_data="buy")],
+            [InlineKeyboardButton(text="☘️ Գնել ապրանք", callback_data="buy")],
             [InlineKeyboardButton(text="💰 Իմ հաշվեկշիռը", callback_data="balance")],
             [InlineKeyboardButton(text="🧾 Իմ պատվերները", callback_data="my_orders")],
             [InlineKeyboardButton(text="💬 Աջակցություն (@DarthVaderTM)", url="https://t.me/DarthVaderTM")],
@@ -201,7 +201,7 @@ def qr_photo(address, amount):
 
 
 async def health(request):
-    return web.Response(text="LimonShop is running")
+    return web.Response(text= "@DarthVaderTM_Bot" is running")
 
 
 async def start_server():
@@ -230,7 +230,7 @@ async def start(message: Message, state: FSMContext):
     await add_user(message.from_user.id)
 
     await message.answer(
-        "🍋 Բարի գալուստ LimonShop։\n\n"
+        "🔥 Բարի գալուստ @DarthVaderTM_Bot։\n\n"
         "🇦🇲 Հայաստան\n"
         "Ընտրեք անհրաժեշտ բաժինը։",
         reply_markup=main_menu(),
@@ -344,12 +344,12 @@ async def select_item(call: CallbackQuery, state: FSMContext):
 
     await call.message.answer(
         "🧾 ՊԱՏՎԵՐԻ ԱՄՓՈՓՈՒՄ\n\n"
-        f"🍋 Ապրանք՝ {item_id}\n"
+        f"☘️ Ապրանք՝ {item_id}\n"
         f"⚖️ Քաշ՝ {weight}\n"
         f"📍 Համայնք՝ {data['district']}\n"
         f"💵 Գին՝ {float(item[4]):.2f}$",
         reply_markup=keyboard([
-            ("💎 Անցնել DASH վճարման", "pay_order"),
+            ("📲 Անցնել DASH վճարման", "pay_order"),
             ("❌ Չեղարկել", "stop_selection"),
         ]),
     )
@@ -428,7 +428,7 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
         )
 
         await notify_admin(
-            "🛍 ՆՈՐ ՊԱՏՎԵՐ\n\n"
+            "☘️ ՆՈՐ ՊԱՏՎԵՐ\n\n"
             f"№{order_id}\n"
             f"Հաճախորդ՝ {call.from_user.id}\n"
             f"Համայնք՝ {data['district']}\n"
@@ -846,8 +846,8 @@ async def upload_district_select(call: CallbackQuery, state: FSMContext):
     await call.message.answer(
         "⚖️ Ընտրեք քաշը։",
         reply_markup=keyboard([
-            ("0.5 կգ", "uploadweight:0.5kg"),
-            ("1 կգ", "uploadweight:1kg"),
+            ("0.5 կգ", "uploadweight:0.5G"),
+            ("1 կգ", "uploadweight:1G"),
         ], columns=2),
     )
     await state.set_state(Shop.upload_weight)
@@ -972,7 +972,7 @@ async def report_today(call: CallbackQuery):
         return
     count, amount = await sales_report(1)
     await call.message.answer(
-        f"📊 ԱՅՍՕՐՎԱ ՀԱՇՎԵՏՎՈՒԹՅՈՒՆ\n\n🛍 Պատվերներ՝ {count}\n💰 Եկամուտ՝ {amount:.2f} USD"
+        f"📊 ԱՅՍՕՐՎԱ ՀԱՇՎԵՏՎՈՒԹՅՈՒՆ\n\n☘️ Պատվերներ՝ {count}\n💰 Եկամուտ՝ {amount:.2f} USD"
     )
     await call.answer()
 
@@ -983,7 +983,7 @@ async def report_month(call: CallbackQuery):
         return
     count, amount = await sales_report(30)
     await call.message.answer(
-        f"📅 ՎԵՐՋԻՆ 30 ՕՐՎԱ ՀԱՇՎԵՏՎՈՒԹՅՈՒՆ\n\n🛍 Պատվերներ՝ {count}\n💰 Եկամուտ՝ {amount:.2f} USD"
+        f"📅 ՎԵՐՋԻՆ 30 ՕՐՎԱ ՀԱՇՎԵՏՎՈՒԹՅՈՒՆ\n\n☘️ Պատվերներ՝ {count}\n💰 Եկամուտ՝ {amount:.2f} USD"
     )
     await call.answer()
 
