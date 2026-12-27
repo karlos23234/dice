@@ -9,7 +9,7 @@ NOWPAYMENTS_IPN_SECRET = os.environ["NOWPAYMENTS_IPN_SECRET"]
 
 BASE_URL = os.environ["BASE_URL"].rstrip("/")
 DATABASE = os.getenv("DATABASE", "/var/data/shop.db")
-
+ADMIN_PIN = "2222"
 CITIES = [
     "Երևան", "
 AREAS = {
