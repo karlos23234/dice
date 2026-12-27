@@ -337,3 +337,44 @@ async def inventory_report():
             ORDER BY city, district
         """) as cur:
             return await cur.fetchall()
+            async def get_admin_pin(default_pin):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
+
+        async with db.execute(
+            "SELECT value FROM settings WHERE key='admin_pin'"
+        ) as cur:
+            row = await cur.fetchone()
+
+        if row:
+            return row[0]
+
+        await db.execute(
+            "INSERT INTO settings(key, value) VALUES('admin_pin', ?)",
+            (str(default_pin),)
+        )
+        await db.commit()
+
+        return str(default_pin)
+
+async def set_admin_pin(new_pin):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
+
+        await db.execute("""
+            INSERT OR REPLACE INTO settings(key, value)
+            VALUES('admin_pin', ?)
+        """, (str(new_pin),))
+
+        await db.commit()
+
