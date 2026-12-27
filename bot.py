@@ -1195,10 +1195,17 @@ async def admin_pin(message: Message, state: FSMContext):
     await state.clear()
 
     await message.answer(
-        "👑 ԱԴՄԻՆԻ ՎԱՀԱՆԱԿ",
-        reply_markup=admin_menu()
-    )
-
+    "👑 ԱԴՄԻՆԻ ՎԱՀԱՆԱԿ",
+    reply_markup=keyboard([
+        ("📸 Ավելացնել նկարներ", "upload"),
+        ("📦 Ապրանքների մնացորդ", "stock"),
+        ("📊 Այսօրվա հաշվետվություն", "report_today"),
+        ("📅 30 օրվա հաշվետվություն", "report_month"),
+        ("🛍 Վաճառքների պատմություն", "admin_orders"),
+        ("🔑 Փոխել PIN-ը", "change_pin"),
+        ("⬅️ Գլխավոր մենյու", "home")
+    ])
+)
 
 
 # =================================
