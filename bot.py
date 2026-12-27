@@ -34,6 +34,7 @@ from database import (
     balance,
     cancel_order,
     create_order,
+    credit_user_balance_by_txid,
     finish_order_by_id,
     get_districts,
     get_inventory,
@@ -43,8 +44,10 @@ from database import (
     init_db,
     inventory_report,
     is_txid_used,
+    list_available_inventory,
     sales_report,
     save_payment,
+    update_inventory_price,
 )
 from payments import verify_dash_txid
 from rates import dash_usd, to_dash
@@ -90,11 +93,16 @@ class Shop(StatesGroup):
     selecting = State()
 
     waiting_txid = State()
+    deposit_amount = State()
+    deposit_txid = State()
 
     admin_pin = State()
+    admin_edit_price_id = State()
+    admin_edit_price_val = State()
 
     upload_city = State()
     upload_district = State()
+    upload_weight = State()
     upload_price = State()
     upload_photos = State()
 
@@ -127,17 +135,21 @@ def keyboard(items, columns=1):
 
 
 def main_menu():
-    return keyboard([
-        ("🛍 Գնել ապրանք", "buy"),
-        ("💰 Իմ հաշվեկշիռը", "balance"),
-        ("🧾 Իմ պատվերները", "my_orders"),
-        ("🔐 Ադմինի մուտք", "admin_login"),
-    ])
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🛍 Գնել ապրանք", callback_data="buy")],
+            [InlineKeyboardButton(text="💰 Իմ հաշվեկշիռը", callback_data="balance")],
+            [InlineKeyboardButton(text="🧾 Իմ պատվերները", callback_data="my_orders")],
+            [InlineKeyboardButton(text="💬 Աջակցություն (@DarthVaderTM)", url="https://t.me/DarthVaderTM")],
+            [InlineKeyboardButton(text="🔐 Ադմինի մուտք", callback_data="admin_login")],
+        ]
+    )
 
 
 def admin_menu():
     return keyboard([
         ("📸 Ավելացնել նկարներ", "upload"),
+        ("💲 Փոխել ապրանքի գինը", "edit_price"),
         ("📦 Ապրանքների մնացորդ", "stock"),
         ("📊 Այսօրվա հաշվետվություն", "report_today"),
         ("📅 30 օրվա հաշվետվություն", "report_month"),
@@ -294,13 +306,13 @@ async def district_select(call: CallbackQuery, state: FSMContext):
     await state.update_data(district=district, selected=[])
 
     buttons = [
-        (f"🍋 №{item_id} | {price:.2f}$", f"select:{item_id}")
-        for item_id, _file_id, price in rows
+        (f"🍋 №{item_id} | {weight} | {price:.2f}$", f"select:{item_id}")
+        for item_id, _file_id, price, weight in rows
     ]
     buttons.append(("❌ Չեղարկել", "stop_selection"))
 
     await call.message.answer(
-        f"📍 {district}\n\nԸնտրեք նկարները։",
+        f"📍 {district}\n\nԸնտրեք ապրանքները։",
         reply_markup=keyboard(buttons, columns=2),
     )
 
@@ -326,12 +338,14 @@ async def select_item(call: CallbackQuery, state: FSMContext):
         await call.answer("Սխալ համայնք։")
         return
 
+    weight = item[5] if len(item) > 5 else "0.5kg"
     await state.update_data(selected=[item_id], total=float(item[4]))
     await call.answer("Ապրանքն ընտրվեց։")
 
     await call.message.answer(
         "🧾 ՊԱՏՎԵՐԻ ԱՄՓՈՓՈՒՄ\n\n"
         f"🍋 Ապրանք՝ {item_id}\n"
+        f"⚖️ Քաշ՝ {weight}\n"
         f"📍 Համայնք՝ {data['district']}\n"
         f"💵 Գին՝ {float(item[4]):.2f}$",
         reply_markup=keyboard([
@@ -371,7 +385,7 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
         for item_id in selected:
             item = await get_inventory_item(item_id)
             if not item:
-                raise RuntimeError(f"Նկար №{item_id} այլևս հասանելի չէ։")
+                raise RuntimeError(f"Ապրանք №{item_id} այլևս հասանելի չէ։")
             items.append((item[0], item[1], float(item[4])))
 
         total = round(sum(item[2] for item in items), 2)
@@ -474,7 +488,7 @@ async def handle_txid(message: Message, state: FSMContext):
 
     txid = (message.text or "").strip().lower()
     if await is_txid_used(txid):
-        await message.answer("❌ Այս txid-ն արդեն օգտագործված է այլ պատվերում։")
+        await message.answer("❌ Այս txid-ն արդեն օգտագործված է։")
         return
 
     expected_dash = Decimal(str(order[4] or 0))
@@ -484,7 +498,7 @@ async def handle_txid(message: Message, state: FSMContext):
     if not ok:
         await message.answer(
             f"⚠️ Ստուգումը չանցավ՝ {reason}\n"
-            "Եթե վճարումը նոր է ուղարկվել, սպասեք հաստատմանը և կրկին ուղարկեք `txid`-ն։",
+            "Եթե վճարումը նոր է ուղարկվել, սպասեք հաստատմանը և կրկին ուղարկեք `txid`-ն կամ գրեք @DarthVaderTM։",
             parse_mode="Markdown",
         )
         return
@@ -553,15 +567,111 @@ async def cancel_user_order(call: CallbackQuery):
 
 
 # =================================
-# USER BALANCE / ORDERS
+# USER BALANCE / DEPOSIT DASH
 # =================================
 
 
 @dp.callback_query(F.data == "balance")
 async def show_balance(call: CallbackQuery):
     value = await balance(call.from_user.id)
-    await call.message.answer(f"💰 Ձեր հաշվեկշիռը՝ {value:.2f} USD")
+    await call.message.answer(
+        f"💰 Ձեր հաշվեկշիռը՝ {value:.2f} USD",
+        reply_markup=keyboard([
+            ("➕ Լիցքավորել հաշվեկշիռը (DASH)", "deposit_dash"),
+            ("⬅️ Գլխավոր մենյու", "home"),
+        ]),
+    )
     await call.answer()
+
+
+@dp.callback_query(F.data == "deposit_dash")
+async def deposit_start(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await state.set_state(Shop.deposit_amount)
+    await call.message.answer(
+        "💎 Մուտքագրեք լիցքավորման գումարը USD-ով (օրինակ՝ 10 կամ 25.50)։"
+    )
+    await call.answer()
+
+
+@dp.message(Shop.deposit_amount)
+async def deposit_amount_step(message: Message, state: FSMContext):
+    try:
+        usd = round(float((message.text or "").replace(",", ".")), 2)
+        if usd <= 0 or usd > 100000:
+            raise ValueError
+    except ValueError:
+        await message.answer("❌ Սխալ գումար։ Մուտքագրեք դրական թիվ USD-ով։")
+        return
+
+    rate = await dash_usd()
+    cents = int(round(usd * 100))
+    dash_amount = Decimal(to_dash(cents, rate))
+
+    await state.update_data(
+        deposit_usd=float(usd),
+        deposit_dash=str(dash_amount),
+    )
+    await state.set_state(Shop.deposit_txid)
+
+    qr = qr_photo(DASH_ADDRESS, dash_amount)
+    photo = BufferedInputFile(qr.getvalue(), filename="dash_deposit_qr.png")
+
+    await message.answer_photo(
+        photo=photo,
+        caption=(
+            "➕ ՀԱՇՎԵԿՇՌԻ ԼԻՑՔԱՎՈՐՈՒՄ (DASH)\n\n"
+            f"💵 Գումար՝ {usd:.2f} USD\n"
+            f"📈 Փոխարժեք՝ 1 DASH = ${rate:.2f}\n"
+            f"💎 Ուղարկել՝ {dash_amount:.8f} DASH\n\n"
+            f"📬 Հասցե՝\n`{DASH_ADDRESS}`\n\n"
+            "Փոխանցումից հետո ուղարկեք `txid`-ն (64 նիշ)՝ հաշվեկշիռը ավտոմատ լիցքավորելու համար։"
+        ),
+        parse_mode="Markdown",
+    )
+
+
+@dp.message(Shop.deposit_txid)
+async def deposit_txid_step(message: Message, state: FSMContext):
+    data = await state.get_data()
+    usd = Decimal(str(data.get("deposit_usd", 0)))
+    expected_dash = Decimal(str(data.get("deposit_dash", 0)))
+    txid = (message.text or "").strip().lower()
+
+    if usd <= 0 or expected_dash <= 0:
+        await state.clear()
+        await message.answer("Լիցքավորման տվյալները սպառվել են։ Սկսեք նորից։")
+        return
+
+    await message.answer("⏳ Ստուգում եմ DASH փոխանցումը բլոկչեյնում...")
+    ok, reason, received = await verify_dash_txid(txid, expected_dash)
+    if not ok:
+        await message.answer(
+            f"⚠️ Ստուգումը չանցավ՝ {reason}\n"
+            "Կարող եք կրկին ուղարկել `txid`-ն կամ գրել @DarthVaderTM։",
+            parse_mode="Markdown",
+        )
+        return
+
+    credited = await credit_user_balance_by_txid(message.from_user.id, float(usd), txid)
+    await state.clear()
+
+    if not credited:
+        await message.answer("❌ Այս txid-ն արդեն օգտագործված է։")
+        return
+
+    new_bal = await balance(message.from_user.id)
+    await message.answer(
+        f"✅ Հաշվեկշիռը լիցքավորվեց +{usd:.2f} USD-ով ({received:.8f} DASH)։\n"
+        f"💰 Նոր հաշվեկշիռ՝ {new_bal:.2f} USD"
+    )
+    await notify_admin(
+        "➕ DEPOSIT DASH\n"
+        f"Օգտատեր՝ {message.from_user.id}\n"
+        f"USD՝ {usd:.2f}\n"
+        f"DASH՝ {received:.8f}\n"
+        f"TXID՝ {txid}"
+    )
 
 
 @dp.callback_query(F.data == "my_orders")
@@ -633,6 +743,66 @@ async def admin_pin(message: Message, state: FSMContext):
     await message.answer("👑 ԱԴՄԻՆԻ ՎԱՀԱՆԱԿ", reply_markup=admin_menu())
 
 
+@dp.callback_query(F.data == "edit_price")
+async def edit_price_start(call: CallbackQuery, state: FSMContext):
+    if not await admin_check(call):
+        return
+
+    rows = await list_available_inventory(limit=25)
+    if not rows:
+        await call.message.answer("Առկա ապրանքներ չկան։")
+        await call.answer()
+        return
+
+    lines = ["💲 Ընտրեք ապրանքի ID-ն՝ գինը փոխելու համար (չի ջնջվում)։\n"]
+    buttons = []
+    for item_id, city, district, weight, price in rows:
+        lines.append(f"• №{item_id} | {weight} | {city}/{district} | {float(price):.2f}$")
+        buttons.append((f"№{item_id} ({float(price):.2f}$)", f"pick_price:{item_id}"))
+
+    await state.set_state(Shop.admin_edit_price_id)
+    await call.message.answer("\n".join(lines), reply_markup=keyboard(buttons, columns=2))
+    await call.answer()
+
+
+@dp.callback_query(Shop.admin_edit_price_id, F.data.startswith("pick_price:"))
+async def edit_price_pick(call: CallbackQuery, state: FSMContext):
+    if not await admin_check(call):
+        return
+
+    item_id = int(call.data.split(":")[1])
+    await state.update_data(edit_item_id=item_id)
+    await state.set_state(Shop.admin_edit_price_val)
+    await call.message.answer(f"💵 Մուտքագրեք №{item_id} ապրանքի նոր գինը USD-ով։")
+    await call.answer()
+
+
+@dp.message(Shop.admin_edit_price_val)
+async def edit_price_save(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+
+    data = await state.get_data()
+    item_id = data.get("edit_item_id")
+
+    try:
+        new_price = float((message.text or "").replace(",", "."))
+        if not 0 < new_price <= 100000:
+            raise ValueError
+    except ValueError:
+        await message.answer("❌ Սխալ գին։")
+        return
+
+    ok = await update_inventory_price(int(item_id), new_price)
+    await state.clear()
+
+    if ok:
+        await message.answer(f"✅ №{item_id} ապրանքի գինը թարմացվեց՝ {new_price:.2f}$։")
+    else:
+        await message.answer("⚠️ Ապրանքը չգտնվեց կամ արդեն վաճառված է։")
+
+
 @dp.callback_query(F.data == "upload")
 async def upload_start(call: CallbackQuery, state: FSMContext):
     if not await admin_check(call):
@@ -673,8 +843,32 @@ async def upload_district_select(call: CallbackQuery, state: FSMContext):
         await call.answer("Սխալ համայնք։")
         return
     await state.update_data(district=district, upload_ids=[])
+    await call.message.answer(
+        "⚖️ Ընտրեք քաշը։",
+        reply_markup=keyboard([
+            ("0.5 կգ", "uploadweight:0.5kg"),
+            ("1 կգ", "uploadweight:1kg"),
+        ], columns=2),
+    )
+    await state.set_state(Shop.upload_weight)
+    await call.answer()
+
+
+@dp.callback_query(Shop.upload_weight, F.data.startswith("uploadweight:"))
+async def upload_weight_select(call: CallbackQuery, state: FSMContext):
+    if not await admin_check(call):
+        return
+    weight = call.data.split(":", 1)[1]
+    if weight not in ("0.5kg", "1kg"):
+        await call.answer("Սխալ քաշ։")
+        return
+    await state.update_data(weight=weight)
     await state.set_state(Shop.upload_price)
-    await call.message.answer("💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\nՕրինակ՝ 0.50")
+    await call.message.answer(
+        f"⚖️ Քաշ՝ {weight}\n"
+        "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\n"
+        "Օրինակ՝ 0.50"
+    )
     await call.answer()
 
 
@@ -724,11 +918,13 @@ async def save_upload(call: CallbackQuery, state: FSMContext):
         await call.answer("Նկարներ չկան։", show_alert=True)
         return
     try:
-        await add_inventory(ids, data["city"], data["district"], data["price"])
+        weight = data.get("weight", "0.5kg")
+        await add_inventory(ids, data["city"], data["district"], data["price"], weight=weight)
         await call.message.answer(
             "✅ ՆԿԱՐՆԵՐԸ ՊԱՀՊԱՆՎԵՑԻՆ\n\n"
             f"🏙 {data['city']}\n"
             f"📍 {data['district']}\n"
+            f"⚖️ Քաշ՝ {weight}\n"
             f"📸 Քանակ՝ {len(ids)}\n"
             f"💵 Մեկ նկարը՝ {data['price']:.2f}$\n"
             f"💰 Ընդհանուր՝ {len(ids) * data['price']:.2f}$"
