@@ -43,6 +43,7 @@ from database import (
     add_inventory,
     get_districts,
     get_inventory,
+    get_available_weights,
     get_inventory_item,
     create_order,
     save_payment,
@@ -98,6 +99,7 @@ class Shop(StatesGroup):
 
     upload_city = State()
     upload_district = State()
+    upload_weight = State()
     upload_price = State()
     upload_photos = State()
 
@@ -640,57 +642,55 @@ async def city_select(call: CallbackQuery, state: FSMContext):
     F.data.startswith("district:")
 )
 async def district_select(call: CallbackQuery, state: FSMContext):
-
     data = await state.get_data()
-
     district = call.data.split(":", 1)[1]
 
     if district not in CITIES.get(data.get("city"), []):
-
         await call.answer("Սխալ համայնք։")
         return
 
-    rows = await get_inventory(
-        data["city"],
-        district
-    )
-
-    if not rows:
-
-        await call.message.answer(
-            "Այս համայնքում նկարներ չկան։"
-        )
-
+    weights = await get_available_weights(data["city"], district)
+    if not weights:
+        await call.message.answer("Այս համայնքում ապրանքներ չկան։")
         await call.answer()
         return
 
-    await state.update_data(
-        district=district,
-        selected=[]
-    )
-
+    await state.update_data(district=district, selected=[])
     buttons = []
+    for weight, count, min_price in weights:
+        label = f"⚖️ {weight} կգ ({count} հատ)"
+        buttons.append((label, f"weight:{weight}"))
 
-    for item_id, file_id, price in rows:
-
-        buttons.append((
-            f"🍋 №{item_id} | {price:.2f}$",
-            f"select:{item_id}"
-        ))
-
-    buttons.append((
-        "❌ Չեղարկել",
-        "stop_selection"
-    ))
-
+    buttons.append(("❌ Չեղարկել", "stop_selection"))
     await call.message.answer(
-        f"📍 {district}\n\n"
-        "Ընտրեք նկարները։",
+        f"📍 {district}\n\nԸնտրեք քաշը։",
+        reply_markup=keyboard(buttons)
+    )
+    await state.set_state(Shop.selecting)
+    await call.answer()
+
+
+@dp.callback_query(Shop.selecting, F.data.startswith("weight:"))
+async def customer_weight_select(call: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    weight = call.data.split(":", 1)[1]
+    if weight not in {"0.5", "1"}:
+        await call.answer("Սխալ քաշ։", show_alert=True)
+        return
+
+    rows = await get_inventory(data["city"], data["district"], weight)
+    if not rows:
+        await call.answer("Այս քաշով ապրանք չկա։", show_alert=True)
+        return
+
+    await state.update_data(weight=weight, selected=[])
+    buttons = [(f"🍋 №{item_id} | {price:.2f}$", f"select:{item_id}")
+               for item_id, file_id, price in rows]
+    buttons.append(("❌ Չեղարկել", "stop_selection"))
+    await call.message.answer(
+        f"⚖️ Քաշ՝ {weight} կգ\n📍 {data['district']}\n\nԸնտրեք ապրանքը։",
         reply_markup=keyboard(buttons, columns=2)
     )
-
-    await state.set_state(Shop.selecting)
-
     await call.answer()
 
 
@@ -726,6 +726,7 @@ async def select_item(call: CallbackQuery, state: FSMContext):
     if (
         item[2] != data.get("city")
         or item[3] != data.get("district")
+        or str(item[5]) != str(data.get("weight"))
     ):
 
         await call.answer("Սխալ համայնք։")
@@ -1311,20 +1312,32 @@ async def upload_district_select(
 
         return
 
-    await state.update_data(
-        district=district,
-        upload_ids=[]
-    )
-
-    await state.set_state(
-        Shop.upload_price
-    )
-
+    await state.update_data(district=district, upload_ids=[])
     await call.message.answer(
-        "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\n"
-        "Օրինակ՝ 0.50"
+        "⚖️ Ընտրեք ավելացվող ապրանքի քաշը։",
+        reply_markup=keyboard([
+            ("0.5 կգ", "uploadweight:0.5"),
+            ("1 կգ", "uploadweight:1"),
+            ("❌ Չեղարկել", "stop_upload")
+        ])
     )
+    await state.set_state(Shop.upload_weight)
+    await call.answer()
 
+
+@dp.callback_query(Shop.upload_weight, F.data.startswith("uploadweight:"))
+async def upload_weight_select(call: CallbackQuery, state: FSMContext):
+    if not await admin_check(call):
+        return
+    weight = call.data.split(":", 1)[1]
+    if weight not in {"0.5", "1"}:
+        await call.answer("Սխալ քաշ։", show_alert=True)
+        return
+    await state.update_data(weight=weight)
+    await state.set_state(Shop.upload_price)
+    await call.message.answer(
+        f"💵 Մուտքագրեք {weight} կգ ապրանքի գինը USD-ով։\nՕրինակ՝ 23"
+    )
     await call.answer()
 
 
@@ -1456,13 +1469,15 @@ async def save_upload(
             ids,
             data["city"],
             data["district"],
-            data["price"]
+            data["price"],
+            data.get("weight", "0.5")
         )
 
         await call.message.answer(
             "✅ ՆԿԱՐՆԵՐԸ ՊԱՀՊԱՆՎԵՑԻՆ\n\n"
             f"🏙 {data['city']}\n"
             f"📍 {data['district']}\n"
+            f"⚖️ Քաշ՝ {data.get('weight', '0.5')} կգ\n"
             f"📸 Քանակ՝ {len(ids)}\n"
             f"💵 Մեկ նկարը՝ {data['price']:.2f}$\n"
             f"💰 Ընդհանուր՝ "
