@@ -91,7 +91,8 @@ CITIES = {
 # FSM
 # =================================
 
-class Shop(StatesGroup):
+class Shop(StatesGroup)
+upload_weight = State()
     city = State()
     district = State()
     selecting = State()
@@ -1285,7 +1286,44 @@ async def upload_city_select(
     Shop.upload_district,
     F.data.startswith("uploaddistrict:")
 )
-async def upload_district_select(
+async def upload_district_select(    await state.set_state(Shop.upload_weight)
+
+    await call.message.answer(
+        "⚖️ Ընտրեք նկարի քաշը։",
+        reply_markup=keyboard([
+            ("0.5 կգ", "weight:0.5"),
+            ("1 կգ", "weight:1")
+        ])
+    )
+@dp.callback_query(
+    Shop.upload_weight,
+    F.data.startswith("weight:")
+)
+async def upload_weight_select(call: CallbackQuery, state: FSMContext):
+
+    if not await admin_check(call):
+        return
+
+    try:
+        weight = float(call.data.split(":")[1])
+    except ValueError:
+        await call.answer("Սխալ քաշ։")
+        return
+
+    if weight not in (0.5, 1.0):
+        await call.answer("Սխալ քաշ։")
+        return
+
+    await state.update_data(weight=weight)
+
+    await state.set_state(Shop.upload_price)
+
+    await call.message.answer(
+        "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։"
+    )
+
+    await call.answer()
+    await call.answer()
     call: CallbackQuery,
     state: FSMContext
 ):
