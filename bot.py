@@ -16,10 +16,12 @@ from aiogram.filters import Command
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import
-from config import AREAS(
-    Message, CallbackQuery, InlineKeyboardButton,
+from aiogram.types import (
+    Message,
+    CallbackQuery,
+    InlineKeyboardButton,
     InlineKeyboardMarkup
+)
 )
 
 from config import (
@@ -84,9 +86,9 @@ def admin_menu():
         ("📸 Նկարի փոփոխում", "admin_photos"),
         ("➕ Ապրանք ավելացնել", "admin_add"),
         ("🗑 Ապրանք հեռացնել", "admin_delete"),
-        ("💰 Հաճախորդի հաշվեկշիռ", "admin_balance")
-    ])  ("🔐 Ադմինի մուտք", "admin_login")
-
+        ("💰 Հաճախորդի հաշվեկշիռ", "admin_balance"),
+        ("🔐 Ադմինի մուտք", "admin_login")
+    ])
 def qr_photo(address, amount):
     payload = f"dash:{address}?amount={amount}"
     qr = qrcode.make(payload)
@@ -581,7 +583,17 @@ async def admin_login(message: Message, state: FSMContext):
     await state.clear()
     await state.set_state(Admin.pin)
     await message.answer("🔐 Մուտքագրեք ադմինի PIN-ը։")
+@dp.callback_query(F.data == "admin_login")
+async def admin_login_button(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        await call.answer("Մուտքն արգելված է։", show_alert=True)
+        return
 
+    await state.clear()
+    await state.set_state(Admin.pin)
+
+    await call.message.answer("🔐 Մուտքագրեք ադմինի PIN-ը։")
+    await call.answer()
 @dp.message(Admin.pin)
 async def check_pin(message: Message, state: FSMContext):
     if not is_admin(message.from_user.id):
