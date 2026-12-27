@@ -36,14 +36,6 @@ from config import (
     DATABASE
 )
 
-# DASH WALLET ADDRESSES
-DASH_ADDRESSES = [
-    "XrNmF7NxwcaBjnJYEMWvm6tQM57TPNGDet",
-    "Xm1xNLeyPBSuGa2XSQrVXtnLKHSNp3JA4j",
-    "Xn31Jh4xwvysvqqHuNzpUmbhYsy6tvprHR",
-    "Xv4CWhucsQ5fUfsiXrScqxmVmzETqWNjob"
-]
-
 from database import (
     init_db,
     add_user,
@@ -51,7 +43,6 @@ from database import (
     add_inventory,
     get_districts,
     get_inventory,
-    get_available_weights,
     get_inventory_item,
     create_order,
     save_payment,
@@ -107,7 +98,6 @@ class Shop(StatesGroup):
 
     upload_city = State()
     upload_district = State()
-    upload_weight = State()
     upload_price = State()
     upload_photos = State()
 
@@ -545,7 +535,7 @@ async def start(message: Message, state: FSMContext):
     await add_user(message.from_user.id)
 
     await message.answer(
-        "🍋 Բարի գալուստ DAGONTMBOT։\n\n"
+        "🍋 Բարի գալուստ LimonShop։\n\n"
         "🇦🇲 Հայաստան\n"
         "Ընտրեք անհրաժեշտ բաժինը։",
         reply_markup=main_menu()
@@ -650,55 +640,57 @@ async def city_select(call: CallbackQuery, state: FSMContext):
     F.data.startswith("district:")
 )
 async def district_select(call: CallbackQuery, state: FSMContext):
+
     data = await state.get_data()
+
     district = call.data.split(":", 1)[1]
 
     if district not in CITIES.get(data.get("city"), []):
+
         await call.answer("Սխալ համայնք։")
         return
 
-    weights = await get_available_weights(data["city"], district)
-    if not weights:
-        await call.message.answer("Այս համայնքում ապրանքներ չկան։")
+    rows = await get_inventory(
+        data["city"],
+        district
+    )
+
+    if not rows:
+
+        await call.message.answer(
+            "Այս համայնքում նկարներ չկան։"
+        )
+
         await call.answer()
         return
 
-    await state.update_data(district=district, selected=[])
-    buttons = []
-    for weight, count, min_price in weights:
-        label = f"⚖️ {weight} կգ ({count} հատ)"
-        buttons.append((label, f"weight:{weight}"))
-
-    buttons.append(("❌ Չեղարկել", "stop_selection"))
-    await call.message.answer(
-        f"📍 {district}\n\nԸնտրեք քաշը։",
-        reply_markup=keyboard(buttons)
+    await state.update_data(
+        district=district,
+        selected=[]
     )
-    await state.set_state(Shop.selecting)
-    await call.answer()
 
+    buttons = []
 
-@dp.callback_query(Shop.selecting, F.data.startswith("weight:"))
-async def customer_weight_select(call: CallbackQuery, state: FSMContext):
-    data = await state.get_data()
-    weight = call.data.split(":", 1)[1]
-    if weight not in {"0.5", "1"}:
-        await call.answer("Սխալ քաշ։", show_alert=True)
-        return
+    for item_id, file_id, price in rows:
 
-    rows = await get_inventory(data["city"], data["district"], weight)
-    if not rows:
-        await call.answer("Այս քաշով ապրանք չկա։", show_alert=True)
-        return
+        buttons.append((
+            f"🍋 №{item_id} | {price:.2f}$",
+            f"select:{item_id}"
+        ))
 
-    await state.update_data(weight=weight, selected=[])
-    buttons = [(f"🍋 №{item_id} | {price:.2f}$", f"select:{item_id}")
-               for item_id, file_id, price in rows]
-    buttons.append(("❌ Չեղարկել", "stop_selection"))
+    buttons.append((
+        "❌ Չեղարկել",
+        "stop_selection"
+    ))
+
     await call.message.answer(
-        f"⚖️ Քաշ՝ {weight} կգ\n📍 {data['district']}\n\nԸնտրեք ապրանքը։",
+        f"📍 {district}\n\n"
+        "Ընտրեք նկարները։",
         reply_markup=keyboard(buttons, columns=2)
     )
+
+    await state.set_state(Shop.selecting)
+
     await call.answer()
 
 
@@ -734,7 +726,6 @@ async def select_item(call: CallbackQuery, state: FSMContext):
     if (
         item[2] != data.get("city")
         or item[3] != data.get("district")
-        or str(item[5]) != str(data.get("weight"))
     ):
 
         await call.answer("Սխալ համայնք։")
@@ -912,36 +903,38 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
             dash_amount
         )
 
-try:
-    photo = ...
-    total = ...
+        qr = qr_photo(address, dash_amount)
 
-    address = DASH_ADDRESSES[
-        (order_id - 1) % len(DASH_ADDRESSES)
-    ]
+        if isinstance(qr, bytes):
+            photo = BufferedInputFile(
+                qr,
+                filename="dash_qr.png"
+            )
+        else:
+            photo = BufferedInputFile(
+                qr.getvalue(),
+                filename="dash_qr.png"
+            )
 
-    await call.message.answer_photo(
-        photo=photo,
-        caption=(
-            "💎 DASH ՎՃԱՐՈՒՄ\n\n"
-            f"🧾 Պատվեր №{order_id}\n"
-            f"📍 {data['district']}\n"
-            f"📸 Նկարներ՝ {len(items)}\n"
-            f"💵 Ընդհանուր՝ {total:.2f} USD\n"
-            f"💎 Վճարել՝ {dash_amount:.8f} DASH\n\n"
-            f"📬 Հասցե՝\n`{address}`\n\n"
-            "📷 Սկանավորեք QR կոդը։\n"
-            "Վճարումը կհաստատվի ավտոմատ։"
-        ),
-        parse_mode="Markdown",
-        reply_markup=keyboard([
-            ("📋 Պատճենել հասցեն", f"copy:{order_id}"),
-            ("❌ Չեղարկել պատվերը", f"cancel:{order_id}")
-        ])
-    )
-
-except Exception as e:
-    logger.exception("Payment error")
+        await call.message.answer_photo(
+            photo=photo,
+            caption=(
+                "💎 DASH ՎՃԱՐՈՒՄ\n\n"
+                f"🧾 Պատվեր №{order_id}\n"
+                f"📍 {data['district']}\n"
+                f"📸 Նկարներ՝ {len(items)}\n"
+                f"💵 Ընդհանուր՝ {total:.2f} USD\n"
+                f"💎 Վճարել՝ {dash_amount:.8f} DASH\n\n"
+                f"📬 Հասցե՝\n`{address}`\n\n"
+                "📷 Սկանավորեք QR կոդը։\n"
+                "Վճարումը կհաստատվի ավտոմատ։"
+            ),
+            parse_mode="Markdown",
+            reply_markup=keyboard([
+                ("📋 Պատճենել հասցեն", f"copy:{order_id}"),
+                ("❌ Չեղարկել պատվերը", f"cancel:{order_id}")
+            ])
+        )
 
         await notify_admin(
             (
@@ -1318,32 +1311,20 @@ async def upload_district_select(
 
         return
 
-    await state.update_data(district=district, upload_ids=[])
-    await call.message.answer(
-        "⚖️ Ընտրեք ավելացվող ապրանքի քաշը։",
-        reply_markup=keyboard([
-            ("0.5 կգ", "uploadweight:0.5"),
-            ("1 կգ", "uploadweight:1"),
-            ("❌ Չեղարկել", "stop_upload")
-        ])
+    await state.update_data(
+        district=district,
+        upload_ids=[]
     )
-    await state.set_state(Shop.upload_weight)
-    await call.answer()
 
-
-@dp.callback_query(Shop.upload_weight, F.data.startswith("uploadweight:"))
-async def upload_weight_select(call: CallbackQuery, state: FSMContext):
-    if not await admin_check(call):
-        return
-    weight = call.data.split(":", 1)[1]
-    if weight not in {"0.5", "1"}:
-        await call.answer("Սխալ քաշ։", show_alert=True)
-        return
-    await state.update_data(weight=weight)
-    await state.set_state(Shop.upload_price)
-    await call.message.answer(
-        f"💵 Մուտքագրեք {weight} կգ ապրանքի գինը USD-ով։\nՕրինակ՝ 23"
+    await state.set_state(
+        Shop.upload_price
     )
+
+    await call.message.answer(
+        "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\n"
+        "Օրինակ՝ 0.50"
+    )
+
     await call.answer()
 
 
@@ -1475,15 +1456,13 @@ async def save_upload(
             ids,
             data["city"],
             data["district"],
-            data["price"],
-            data.get("weight", "0.5")
+            data["price"]
         )
 
         await call.message.answer(
             "✅ ՆԿԱՐՆԵՐԸ ՊԱՀՊԱՆՎԵՑԻՆ\n\n"
             f"🏙 {data['city']}\n"
             f"📍 {data['district']}\n"
-            f"⚖️ Քաշ՝ {data.get('weight', '0.5')} կգ\n"
             f"📸 Քանակ՝ {len(ids)}\n"
             f"💵 Մեկ նկարը՝ {data['price']:.2f}$\n"
             f"💰 Ընդհանուր՝ "
@@ -1686,11 +1665,13 @@ async def main():
     logger.info("🍋 LIMONSHOP STARTED")
 
     try:
-        await bot.delete_webhook(drop_pending_updates=True)
+
         await dp.start_polling(bot)
 
     finally:
+
         await runner.cleanup()
+
         await bot.session.close()
 
 
