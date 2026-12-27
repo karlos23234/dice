@@ -84,6 +84,7 @@ CITIES = {
 # FSM
 # =================================
 
+
 class Shop(StatesGroup):
     city = State()
     district = State()
@@ -210,6 +211,7 @@ def qr_photo(address, amount):
 async def health(request):
     return web.Response(text='"DarthVaderTM_Bot" is running')
 
+
 async def start_server():
     app = web.Application()
     app.router.add_get("/", health)
@@ -241,6 +243,7 @@ async def start(message: Message, state: FSMContext):
         "Ընտրեք անհրաժեշտ բաժինը։",
         reply_markup=main_menu(),
     )
+
 
 @dp.callback_query(F.data == "home")
 async def home(call: CallbackQuery, state: FSMContext):
@@ -311,7 +314,7 @@ async def district_select(call: CallbackQuery, state: FSMContext):
     await state.update_data(district=district, selected=[])
 
     buttons = [
-        (f"🍋 №{item_id} | {weight} | {price:.2f}$", f"select:{item_id}")
+        (f"🍋 №{item_id} | {weight} | {float(price):.2f}$", f"select:{item_id}")
         for item_id, _file_id, price, weight in rows
     ]
     buttons.append(("❌ Չեղարկել", "stop_selection"))
@@ -518,28 +521,67 @@ async def handle_txid(message: Message, state: FSMContext):
         )
         return
 
-    user_id = await finish_order_by_id(order_id, txid)
-    await state.clear()
-
-    if not user_id:
-        await message.answer("Պատվերը չհաջողվեց ավարտել։")
+    items = await get_order_items(order_id)
+    if not items:
+        await message.answer("⚠️ Պատվերում կցված նկարներ չգտնվեցին։ Կապ հաստատեք @DarthVaderTM-ի հետ։")
         return
 
-    items = await get_order_items(order_id)
+    user_id = message.from_user.id
+    sent_count = 0
+    failed_count = 0
+
     await message.answer(
-        f"✅ ՎՃԱՐՈՒՄԸ ՀԱՍՏԱՏՎԵԼ Է ({received:.8f} DASH)։\n"
-        f"🧾 Պատվեր №{order_id}\n"
-        f"📸 Նկարների քանակ՝ {len(items)}"
+        f"✅ DASH վճարումը հաստատվեց ({Decimal(str(received)):.8f} DASH)։\n"
+        f"📤 Ուղարկում եմ պատվեր №{order_id}-ի նկարները..."
     )
 
-    for file_id, price in items:
-        await bot.send_photo(user_id, file_id, caption=f"🍋 Գնված նկար | {price:.2f}$")
+    for idx, (file_id, price) in enumerate(items, start=1):
+        try:
+            await bot.send_photo(
+                user_id,
+                file_id,
+                caption=f"🍋 Պատվեր №{order_id} | Նկար {idx}/{len(items)} | {float(price):.2f}$",
+            )
+            sent_count += 1
+        except Exception:
+            failed_count += 1
+            logger.exception("SEND PHOTO ERROR order=%s file_id=%s", order_id, file_id)
+
+    if sent_count == 0:
+        await message.answer(
+            "⚠️ Նկարները ուղարկել չհաջողվեց։ Պատվերը փակված չէ, գրեք @DarthVaderTM։"
+        )
+        await notify_admin(
+            "⚠️ ՆԿԱՐԻ ՈՒՂԱՐԿՄԱՆ ՍԽԱԼ\n"
+            f"Պատվեր՝ №{order_id}\n"
+            f"Հաճախորդ՝ {user_id}\n"
+            f"TXID՝ {txid}"
+        )
+        return
+
+    finished_user_id = await finish_order_by_id(order_id, txid)
+    await state.clear()
+
+    if not finished_user_id:
+        await message.answer("Նկարները ուղարկվել են, սակայն պատվերի կարգավիճակը թարմացնել չհաջողվեց։")
+        return
+
+    status_note = (
+        f"✅ ՎՃԱՐՈՒՄԸ ՀԱՍՏԱՏՎԵԼ Է ({Decimal(str(received)):.8f} DASH)։\n"
+        f"🧾 Պատվեր №{order_id}\n"
+        f"📸 Ուղարկված նկարներ՝ {sent_count}/{len(items)}"
+    )
+    if failed_count:
+        status_note += f"\n⚠️ Չուղարկված նկարներ՝ {failed_count} (կապվեք @DarthVaderTM-ի հետ)"
+
+    await message.answer(status_note)
 
     await notify_admin(
         "✅ ԱՎՏՈ ՀԱՍՏԱՏՎԱԾ ՎԱՃԱՌՔ\n"
         f"Պատվեր՝ №{order_id}\n"
-        f"Հաճախորդ՝ {user_id}\n"
-        f"DASH՝ {received:.8f}\n"
+        f"Հաճախորդ՝ {finished_user_id}\n"
+        f"Նկարներ՝ {sent_count}/{len(items)}\n"
+        f"DASH՝ {Decimal(str(received)):.8f}\n"
         f"TXID՝ {txid}"
     )
 
@@ -576,7 +618,7 @@ async def cancel_user_order(call: CallbackQuery):
 async def show_balance(call: CallbackQuery):
     value = await balance(call.from_user.id)
     await call.message.answer(
-        f"💰 Ձեր հաշվեկշիռը՝ {value:.2f} USD",
+        f"💰 Ձեր հաշվեկշիռը՝ {float(value):.2f} USD",
         reply_markup=keyboard([
             ("➕ Լիցքավորել հաշվեկշիռը (DASH)", "deposit_dash"),
             ("⬅️ Գլխավոր մենյու", "home"),
@@ -663,14 +705,14 @@ async def deposit_txid_step(message: Message, state: FSMContext):
 
     new_bal = await balance(message.from_user.id)
     await message.answer(
-        f"✅ Հաշվեկշիռը լիցքավորվեց +{usd:.2f} USD-ով ({received:.8f} DASH)։\n"
-        f"💰 Նոր հաշվեկշիռ՝ {new_bal:.2f} USD"
+        f"✅ Հաշվեկշիռը լիցքավորվեց +{usd:.2f} USD-ով ({Decimal(str(received)):.8f} DASH)։\n"
+        f"💰 Նոր հաշվեկշիռ՝ {float(new_bal):.2f} USD"
     )
     await notify_admin(
         "➕ DEPOSIT DASH\n"
         f"Օգտատեր՝ {message.from_user.id}\n"
         f"USD՝ {usd:.2f}\n"
-        f"DASH՝ {received:.8f}\n"
+        f"DASH՝ {Decimal(str(received)):.8f}\n"
         f"TXID՝ {txid}"
     )
 
@@ -953,7 +995,7 @@ async def report_today(call: CallbackQuery):
         return
     count, amount = await sales_report(1)
     await call.message.answer(
-        f"📊 ԱՅՍՕՐՎԱ ՀԱՇՎԵՏՎՈՒԹՅՈՒՆ\n\n☘️ Պատվերներ՝ {count}\n💰 Եկամուտ՝ {amount:.2f} USD"
+        f"📊 ԱՅՍՕՐՎԱ ՀԱՇՎԵՏՎՈՒԹՅՈՒՆ\n\n☘️ Պատվերներ՝ {count}\n💰 Եկամուտ՝ {float(amount):.2f} USD"
     )
     await call.answer()
 
@@ -964,7 +1006,7 @@ async def report_month(call: CallbackQuery):
         return
     count, amount = await sales_report(30)
     await call.message.answer(
-        f"📅 ՎԵՐՋԻՆ 30 ՕՐՎԱ ՀԱՇՎԵՏՎՈՒԹՅՈՒՆ\n\n☘️ Պատվերներ՝ {count}\n💰 Եկամուտ՝ {amount:.2f} USD"
+        f"📅 ՎԵՐՋԻՆ 30 ՕՐՎԱ ՀԱՇՎԵՏՎՈՒԹՅՈՒՆ\n\n☘️ Պատվերներ՝ {count}\n💰 Եկամուտ՝ {float(amount):.2f} USD"
     )
     await call.answer()
 
