@@ -1,259 +1,256 @@
-
-import os
 import aiosqlite
-
-DB = os.getenv("DB_PATH", "shop.db")
-
+from config import DATABASE
 
 async def init_db():
-    os.makedirs(os.path.dirname(DB) or ".", exist_ok=True)
-
-    async with aiosqlite.connect(DB) as db:
-        await db.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY,
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute("""
+        CREATE TABLE IF NOT EXISTS users(
+            user_id INTEGER PRIMARY KEY,
             balance REAL DEFAULT 0
-        );
+        )
+        """)
 
-        CREATE TABLE IF NOT EXISTS products (
+        await db.execute("""
+        CREATE TABLE IF NOT EXISTS products(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
+            size TEXT NOT NULL,
             price REAL NOT NULL,
-            photo TEXT
-        );
+            photo_id TEXT,
+            active INTEGER DEFAULT 1
+        )
+        """)
 
-        CREATE TABLE IF NOT EXISTS orders (
+        await db.execute("""
+        CREATE TABLE IF NOT EXISTS orders(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL,
-            product_id INTEGER,
             city TEXT,
+            district TEXT,
+            product TEXT,
             size TEXT,
-            usd REAL,
-            dash REAL,
+            price REAL,
+            balance_used REAL DEFAULT 0,
+            pay_amount REAL DEFAULT 0,
+            payment_id TEXT UNIQUE,
+            pay_address TEXT,
+            txid TEXT,
             status TEXT DEFAULT 'pending',
-            txid TEXT UNIQUE,
-            created_at INTEGER DEFAULT (strftime('%s','now'))
-        );
-
-        CREATE TABLE IF NOT EXISTS refill_requests (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER,
-            amount REAL,
-            message TEXT,
-            status TEXT DEFAULT 'pending'
-        );
-
-        CREATE TABLE IF NOT EXISTS settings (
-            key TEXT PRIMARY KEY,
-            value TEXT
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_orders_status
-        ON orders(status);
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
         """)
-        await db.commit()
 
-
-async def add_user(uid):
-    async with aiosqlite.connect(DB) as db:
-        await db.execute(
-            "INSERT OR IGNORE INTO users(id) VALUES(?)", (uid,)
-        )
-        await db.commit()
-
-
-async def add_product(name, price, photo):
-    async with aiosqlite.connect(DB) as db:
-        cur = await db.execute(
-            "INSERT INTO products(name,price,photo) VALUES(?,?,?)",
-            (name, price, photo)
-        )
-        await db.commit()
-        return cur.lastrowid
-
-
-async def get_products():
-    async with aiosqlite.connect(DB) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM products ORDER BY id DESC")
-        return await cur.fetchall()
-
-
-async def get_product(pid):
-    async with aiosqlite.connect(DB) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute(
-            "SELECT * FROM products WHERE id=?", (pid,)
-        )
-        return await cur.fetchone()
-
-
-async def update_product(pid, name, price, photo):
-    async with aiosqlite.connect(DB) as db:
         await db.execute("""
-            UPDATE products
-            SET name=?, price=?, photo=?
-            WHERE id=?
-        """, (name, price, photo, pid))
-        await db.commit()
-
-
-async def delete_product(pid):
-    async with aiosqlite.connect(DB) as db:
-        await db.execute("DELETE FROM products WHERE id=?", (pid,))
-        await db.commit()
-
-
-async def create_order(uid, pid, city, size, usd, dash):
-    async with aiosqlite.connect(DB) as db:
-        cur = await db.execute("""
-            INSERT INTO orders(user_id,product_id,city,size,usd,dash)
-            VALUES(?,?,?,?,?,?)
-        """, (uid, pid, city, size, usd, dash))
-
-        oid = cur.lastrowid
-
-        # Վճարման գումարը դարձնում ենք եզակի։
-        unique_dash = round(dash + oid * 0.00000001, 8)
-
-        await db.execute(
-            "UPDATE orders SET dash=? WHERE id=?",
-            (unique_dash, oid)
+        CREATE TABLE IF NOT EXISTS topups(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            amount REAL NOT NULL,
+            payment_id TEXT UNIQUE,
+            pay_address TEXT,
+            status TEXT DEFAULT 'pending'
         )
-        await db.commit()
-        return oid, unique_dash
-
-
-async def get_order(oid):
-    async with aiosqlite.connect(DB) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute(
-            "SELECT * FROM orders WHERE id=?", (oid,)
-        )
-        return await cur.fetchone()
-
-
-async def get_pending_orders():
-    async with aiosqlite.connect(DB) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("""
-            SELECT * FROM orders
-            WHERE status='pending'
-            ORDER BY id ASC
         """)
-        return await cur.fetchall()
 
+        await db.execute("""
+        INSERT INTO products(name,size,price)
+        SELECT 'Green Limon','1E',19
+        WHERE NOT EXISTS(
+            SELECT 1 FROM products WHERE name='Green Limon' AND size='1E'
+        )
+        """)
 
-async def cancel_order(oid, uid):
-    async with aiosqlite.connect(DB) as db:
-        cur = await db.execute("""
-            UPDATE orders SET status='cancelled'
-            WHERE id=? AND user_id=? AND status='pending'
-        """, (oid, uid))
+        await db.execute("""
+        INSERT INTO products(name,size,price)
+        SELECT 'Green Limon','2E',25
+        WHERE NOT EXISTS(
+            SELECT 1 FROM products WHERE name='Green Limon' AND size='2E'
+        )
+        """)
+
         await db.commit()
-        return cur.rowcount == 1
 
+async def add_user(user_id):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute(
+            "INSERT OR IGNORE INTO users(user_id) VALUES(?)",
+            (user_id,)
+        )
+        await db.commit()
 
-async def mark_paid(oid, txid):
-    async with aiosqlite.connect(DB) as db:
-        try:
-            await db.execute("""
-                UPDATE orders
-                SET status='paid', txid=?
-                WHERE id=? AND status='pending'
-            """, (txid, oid))
-            await db.commit()
-            cur = await db.execute(
-                "SELECT status,txid FROM orders WHERE id=?", (oid,)
-            )
+async def balance(user_id):
+    async with aiosqlite.connect(DATABASE) as db:
+        async with db.execute(
+            "SELECT balance FROM users WHERE user_id=?",
+            (user_id,)
+        ) as cur:
             row = await cur.fetchone()
-            return bool(row and row[0] == "paid" and row[1] == txid)
-        except aiosqlite.IntegrityError:
-            return False
+            return float(row[0]) if row else 0.0
 
+async def products():
+    async with aiosqlite.connect(DATABASE) as db:
+        async with db.execute(
+            "SELECT id,name,size,price,photo_id FROM products WHERE active=1"
+        ) as cur:
+            return await cur.fetchall()
 
-async def get_balance(uid):
-    async with aiosqlite.connect(DB) as db:
-        cur = await db.execute(
-            "SELECT balance FROM users WHERE id=?", (uid,)
-        )
-        row = await cur.fetchone()
-        return float(row[0]) if row else 0.0
-
-
-async def change_balance(uid, amount):
-    async with aiosqlite.connect(DB) as db:
-        await db.execute(
-            "INSERT OR IGNORE INTO users(id) VALUES(?)", (uid,)
-        )
-        await db.execute(
-            "UPDATE users SET balance=balance+? WHERE id=?",
-            (amount, uid)
-        )
-        await db.commit()
-
-
-async def add_refill(uid, amount, message):
-    async with aiosqlite.connect(DB) as db:
+async def save_order(data):
+    async with aiosqlite.connect(DATABASE) as db:
         cur = await db.execute("""
-            INSERT INTO refill_requests(user_id,amount,message)
-            VALUES(?,?,?)
-        """, (uid, amount, message))
+        INSERT INTO orders(
+            user_id,city,district,product,size,price,balance_used
+        ) VALUES(?,?,?,?,?,?,?)
+        """, (
+            data["user_id"], data["city"], data["district"],
+            data["product"], data["size"], data["price"],
+            data["balance_used"]
+        ))
         await db.commit()
         return cur.lastrowid
 
+async def save_payment(order_id, payment_id, address, amount):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute("""
+        UPDATE orders
+        SET payment_id=?,pay_address=?,pay_amount=?
+        WHERE id=? AND status='pending'
+        """, (str(payment_id), address, amount, order_id))
+        await db.commit()
 
-async def get_refills():
-    async with aiosqlite.connect(DB) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("""
-            SELECT * FROM refill_requests
-            WHERE status='pending'
-            ORDER BY id DESC
-        """)
-        return await cur.fetchall()
+async def get_order_by_payment(payment_id):
+    async with aiosqlite.connect(DATABASE) as db:
+        async with db.execute(
+            "SELECT * FROM orders WHERE payment_id=?",
+            (str(payment_id),)
+        ) as cur:
+            return await cur.fetchone()
 
-
-async def process_refill(rid, approved):
-    async with aiosqlite.connect(DB) as db:
+async def finish_order(payment_id, txid=None):
+    async with aiosqlite.connect(DATABASE) as db:
         await db.execute("BEGIN IMMEDIATE")
 
-        cur = await db.execute("""
-            SELECT user_id, amount, status
-            FROM refill_requests WHERE id=?
-        """, (rid,))
-        row = await cur.fetchone()
+        async with db.execute("""
+        SELECT id,user_id,balance_used,status
+        FROM orders WHERE payment_id=?
+        """, (str(payment_id),)) as cur:
+            row = await cur.fetchone()
 
-        if not row or row[2] != "pending":
+        if not row or row[3] != "pending":
             await db.rollback()
             return None
 
-        uid, amount, _ = row
-        status = "approved" if approved else "rejected"
+        order_id, user_id, used, _ = row
+
+        async with db.execute(
+            "SELECT balance FROM users WHERE user_id=?",
+            (user_id,)
+        ) as cur:
+            user = await cur.fetchone()
+
+        if not user or user[0] < used:
+            await db.rollback()
+            return None
 
         await db.execute(
-            "UPDATE refill_requests SET status=? WHERE id=?",
-            (status, rid)
+            "UPDATE users SET balance=balance-? WHERE user_id=?",
+            (used, user_id)
         )
 
-        if approved and amount > 0:
-            await db.execute(
-                "INSERT OR IGNORE INTO users(id) VALUES(?)", (uid,)
-            )
-            await db.execute(
-                "UPDATE users SET balance=balance+? WHERE id=?",
-                (amount, uid)
-            )
+        await db.execute("""
+        UPDATE orders SET status='paid',txid=?
+        WHERE id=? AND status='pending'
+        """, (txid, order_id))
 
         await db.commit()
-        return uid, amount
+        return user_id
 
-
-async def get_recent_orders():
-    async with aiosqlite.connect(DB) as db:
-        db.row_factory = aiosqlite.Row
+async def cancel_order(order_id, user_id):
+    async with aiosqlite.connect(DATABASE) as db:
         cur = await db.execute("""
-            SELECT * FROM orders
-            ORDER BY id DESC LIMIT 30
-        """)
-        return await cur.fetchall()
+        UPDATE orders SET status='cancelled'
+        WHERE id=? AND user_id=? AND status='pending'
+        """, (order_id, user_id))
+        await db.commit()
+        return cur.rowcount > 0
+
+async def create_topup(user_id, amount, payment_id, address):
+    async with aiosqlite.connect(DATABASE) as db:
+        cur = await db.execute("""
+        INSERT INTO topups(user_id,amount,payment_id,pay_address)
+        VALUES(?,?,?,?)
+        """, (user_id, amount, str(payment_id), address))
+        await db.commit()
+        return cur.lastrowid
+
+async def finish_topup(payment_id):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute("BEGIN IMMEDIATE")
+
+        async with db.execute("""
+        SELECT id,user_id,amount,status
+        FROM topups WHERE payment_id=?
+        """, (str(payment_id),)) as cur:
+            row = await cur.fetchone()
+
+        if not row or row[3] != "pending":
+            await db.rollback()
+            return None
+
+        _, user_id, amount, _ = row
+
+        await db.execute(
+            "INSERT OR IGNORE INTO users(user_id) VALUES(?)",
+            (user_id,)
+        )
+
+        await db.execute(
+            "UPDATE users SET balance=balance+? WHERE user_id=?",
+            (amount, user_id)
+        )
+
+        await db.execute(
+            "UPDATE topups SET status='paid' WHERE id=?",
+            (row[0],)
+        )
+
+        await db.commit()
+        return user_id
+
+async def update_price(product_id, price):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute(
+            "UPDATE products SET price=? WHERE id=?",
+            (price, product_id)
+        )
+        await db.commit()
+
+async def update_photo(product_id, photo_id):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute(
+            "UPDATE products SET photo_id=? WHERE id=?",
+            (photo_id, product_id)
+        )
+        await db.commit()
+
+async def add_product(name, size, price):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute("""
+        INSERT INTO products(name,size,price)
+        VALUES(?,?,?)
+        """, (name, size, price))
+        await db.commit()
+
+async def delete_product(product_id):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute(
+            "UPDATE products SET active=0 WHERE id=?",
+            (product_id,)
+        )
+        await db.commit()
+
+async def admin_orders():
+    async with aiosqlite.connect(DATABASE) as db:
+        async with db.execute("""
+        SELECT id,user_id,product,size,price,pay_amount,status
+        FROM orders ORDER BY id DESC LIMIT 30
+        """) as cur:
+            return await cur.fetchall()
