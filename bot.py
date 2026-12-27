@@ -61,7 +61,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(message)s",
 )
 
-logger = logging.getLogger("@DarthVaderTM_Bot")
+logger = logging.getLogger("DarthVaderTM_Bot")
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
@@ -201,8 +201,7 @@ def qr_photo(address, amount):
 
 
 async def health(request):
-    return web.Response(text= "@DarthVaderTM_Bot" is running")
-
+    return web.Response(text='"DarthVaderTM_Bot" is running')
 
 async def start_server():
     app = web.Application()
@@ -230,12 +229,11 @@ async def start(message: Message, state: FSMContext):
     await add_user(message.from_user.id)
 
     await message.answer(
-        "🔥 Բարի գալուստ @DarthVaderTM_Bot։\n\n"
+        "🔥 Բարի գալուստ DarthVaderTM_Bot։\n\n"
         "🇦🇲 Հայաստան\n"
         "Ընտրեք անհրաժեշտ բաժինը։",
         reply_markup=main_menu(),
     )
-
 
 @dp.callback_query(F.data == "home")
 async def home(call: CallbackQuery, state: FSMContext):
