@@ -1,6 +1,8 @@
 
 import aiosqlite
 from config import DATABASE
+products_for_region,
+set_product_regions
 
 async def init_db():
     await db.execute("""
