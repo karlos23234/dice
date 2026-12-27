@@ -38,6 +38,8 @@ from config import (
 
 from database import (
     init_db,
+    get_admin_pin,
+    set_admin_pin,
     add_user,
     balance,
     add_inventory,
@@ -149,8 +151,10 @@ def admin_menu():
         ("📊 Այսօրվա հաշվետվություն", "report_today"),
         ("📅 30 օրվա հաշվետվություն", "report_month"),
         ("🛍 Վաճառքների պատմություն", "admin_orders"),
+        ("🔑 Փոխել PIN-ը", "change_pin"),
         ("⬅️ Գլխավոր մենյու", "home")
     ])
+
 
 
 def is_admin(user_id):
@@ -1175,24 +1179,17 @@ async def admin_login(
 # =================================
 
 @dp.message(Shop.admin_pin)
-async def admin_pin(
-    message: Message,
-    state: FSMContext
-):
+async def admin_pin(message: Message, state: FSMContext):
 
     if not is_admin(message.from_user.id):
-
         await state.clear()
         return
 
-    if message.text != ADMIN_PIN:
+    correct_pin = await get_admin_pin(ADMIN_PIN)
 
+    if message.text != correct_pin:
         await state.clear()
-
-        await message.answer(
-            "❌ Սխալ PIN։"
-        )
-
+        await message.answer("❌ Սխալ PIN։")
         return
 
     await state.clear()
@@ -1201,6 +1198,7 @@ async def admin_pin(
         "👑 ԱԴՄԻՆԻ ՎԱՀԱՆԱԿ",
         reply_markup=admin_menu()
     )
+
 
 
 # =================================
