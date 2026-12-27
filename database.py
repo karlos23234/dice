@@ -3,6 +3,15 @@ import aiosqlite
 from config import DATABASE
 
 async def init_db():
+    await db.execute("""
+CREATE TABLE IF NOT EXISTS product_regions(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    city TEXT NOT NULL,
+    district TEXT NOT NULL,
+    UNIQUE(product_id, city, district)
+      )
+     """)
     async with aiosqlite.connect(DATABASE) as db:
         await db.execute("""
         CREATE TABLE IF NOT EXISTS users(
