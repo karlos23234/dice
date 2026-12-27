@@ -912,28 +912,36 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
             dash_amount
         )
 
-       # Ընտրում ենք DASH հասցեն ըստ պատվերի ID-ի
-address = DASH_ADDRESSES[(order_id - 1) % len(DASH_ADDRESSES)]
+try:
+    photo = ...
+    total = ...
 
-await call.message.answer_photo(
-    photo=photo,
-    caption=(
-        "💎 DASH ՎՃԱՐՈՒՄ\n\n"
-        f"🧾 Պատվեր №{order_id}\n"
-        f"📍 {data['district']}\n"
-        f"📸 Նկարներ՝ {len(items)}\n"
-        f"💵 Ընդհանուր՝ {total:.2f} USD\n"
-        f"💎 Վճարել՝ {dash_amount:.8f} DASH\n\n"
-        f"📬 Հասցե՝\n`{address}`\n\n"
-        "📷 Սկանավորեք QR կոդը։\n"
-        "Վճարումը կհաստատվի ավտոմատ։"
-    ),
-    parse_mode="Markdown",
-    reply_markup=keyboard([
-        ("📋 Պատճենել հասցեն", f"copy:{order_id}"),
-        ("❌ Չեղարկել պատվերը", f"cancel:{order_id}")
-    ])
-)
+    address = DASH_ADDRESSES[
+        (order_id - 1) % len(DASH_ADDRESSES)
+    ]
+
+    await call.message.answer_photo(
+        photo=photo,
+        caption=(
+            "💎 DASH ՎՃԱՐՈՒՄ\n\n"
+            f"🧾 Պատվեր №{order_id}\n"
+            f"📍 {data['district']}\n"
+            f"📸 Նկարներ՝ {len(items)}\n"
+            f"💵 Ընդհանուր՝ {total:.2f} USD\n"
+            f"💎 Վճարել՝ {dash_amount:.8f} DASH\n\n"
+            f"📬 Հասցե՝\n`{address}`\n\n"
+            "📷 Սկանավորեք QR կոդը։\n"
+            "Վճարումը կհաստատվի ավտոմատ։"
+        ),
+        parse_mode="Markdown",
+        reply_markup=keyboard([
+            ("📋 Պատճենել հասցեն", f"copy:{order_id}"),
+            ("❌ Չեղարկել պատվերը", f"cancel:{order_id}")
+        ])
+    )
+
+except Exception as e:
+    logger.exception("Payment error")
 
         await notify_admin(
             (
