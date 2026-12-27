@@ -1,23 +1,30 @@
+
 services:
-  - type: web
-    name: shoe-shop-bot
+  - type: worker
+    name: dash-shop-bot
     runtime: python
-    plan: starter        # persistent disk needs a paid instance
     buildCommand: pip install -r requirements.txt
     startCommand: python bot.py
-    healthCheckPath: /
-    disk:
-      name: data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
-      - key: PYTHON_VERSION
-        value: 3.12.8
-      - key: DB_PATH
-        value: /var/data/shop.db
       - key: BOT_TOKEN
         sync: false
+      - key: ADMIN_PASSWORD
+        value: "2222"
       - key: ADMIN_IDS
-        sync: false
+        value: ""
       - key: DASH_ADDRESS
+        value: XdUiuujqEJQ6UkaPTvkkd53mcmVA7FdzAc
+      - key: DB_PATH
+        value: /var/data/shop.db
+      - key: DASH_RPC_URL
         sync: false
+      - key: DASH_RPC_USER
+        sync: false
+      - key: DASH_RPC_PASSWORD
+        sync: false
+      - key: DASH_CONFIRMATIONS
+        value: "6"
+    disk:
+      name: shop-data
+      mountPath: /var/data
+      sizeGB: 1
