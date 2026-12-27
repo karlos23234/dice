@@ -1,7 +1,10 @@
+
 services:
   - type: worker
     name: dash-shop
     runtime: python
+    plan: starter
+
     buildCommand: pip install --upgrade pip && pip install -r requirements.txt
     startCommand: python bot.py
 
@@ -22,8 +25,6 @@ services:
         sync: false
       - key: DASH_RPC_PASSWORD
         sync: false
-      - key: DASH_CONFIRMATIONS
-        value: "6"
       - key: DB_PATH
         value: /var/data/shop.db
 
