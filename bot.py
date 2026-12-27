@@ -537,7 +537,7 @@ async def start(message: Message, state: FSMContext):
     await add_user(message.from_user.id)
 
     await message.answer(
-        "🍋 Բարի գալուստ LimonShop։\n\n"
+        "🍋 Բարի գալուստ DAGONTMBOT։\n\n"
         "🇦🇲 Հայաստան\n"
         "Ընտրեք անհրաժեշտ բաժինը։",
         reply_markup=main_menu()
@@ -1677,7 +1677,7 @@ async def main():
 
     runner = await start_server()
 
-    logger.info("🍋 LIMONSHOP STARTED")
+    logger.info("🍋 DAGONTMBOT STARTED")
 
     try:
         await bot.delete_webhook(drop_pending_updates=True)
