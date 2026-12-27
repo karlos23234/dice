@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: shoe-shop-bot
+    runtime: python
+    plan: starter        # persistent disk needs a paid instance
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DB_PATH
+        value: /var/data/shop.db
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: DASH_ADDRESS
+        sync: false
