@@ -926,36 +926,36 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
             ])
         )
 
-        await notify_admin(
-            (
-                "🛍 ՆՈՐ ՊԱՏՎԵՐ\n\n"
-                f"№{order_id}\n"
-                f"Հաճախորդ՝ {call.from_user.id}\n"
-                f"Համայնք՝ {data['district']}\n"
-                f"Նկարներ՝ {len(items)}\n"
-                f"Գումար՝ {total:.2f}$\n"
-                f"DASH՝ {dash_amount:.8f}"
+                   await notify_admin(
+                (
+                    "🛍 ՆՈՐ ՊԱՏՎԵՐ\n\n"
+                    f"№{order_id}\n"
+                    f"Հաճախորդ՝ {call.from_user.id}\n"
+                    f"Համայնք՝ {data['district']}\n"
+                    f"Նկարներ՝ {len(items)}\n"
+                    f"Գումար՝ {total:.2f}$\n"
+                    f"DASH՝ {dash_amount:.8f}"
+                )
             )
-        )
 
-        await state.clear()
+            await state.clear()
 
         except Exception as error:
 
-        logger.exception("PAYMENT ERROR")
+            logger.exception("PAYMENT ERROR")
 
-        error_text = str(error)
+            error_text = str(error)
 
-        if order_id:
-            await cancel_order(
-                order_id,
-                call.from_user.id
+            if order_id:
+                await cancel_order(
+                    order_id,
+                    call.from_user.id
+                )
+
+            await call.message.answer(
+                "⚠️ DASH վճարումը չստացվեց։\n\n"
+                f"Պատճառը՝ {error_text[:250]}"
             )
-
-        await call.message.answer(
-            "⚠️ DASH վճարումը չստացվեց։\n\n"
-            f"Պատճառը՝ {error_text[:250]}"
-        )
 
 
 # =================================
