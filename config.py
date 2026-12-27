@@ -9,7 +9,10 @@ NOWPAYMENTS_IPN_SECRET = os.environ["NOWPAYMENTS_IPN_SECRET"]
 
 BASE_URL = os.environ["BASE_URL"].rstrip("/")
 
-DATABASE = "shop_new.db"
+DATABASE = os.getenv("DATABASE", "shop_new.db")
+# Ensure the database directory exists (for example, Render's /var/data mount).
+_db_dir = os.path.dirname(os.path.abspath(DATABASE))
+os.makedirs(_db_dir, exist_ok=True)
 
 
 CITIES = [
@@ -17,6 +20,7 @@ CITIES = [
     "Էջմիածին",
     "Աբովյան",
     "Մասիս"
+   "Շենգավիթ"
 ]
 
 AREAS = {
