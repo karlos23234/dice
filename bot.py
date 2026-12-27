@@ -1,21 +1,23 @@
-
 import asyncio
 import hashlib
 import hmac
 import json
 import os
 import io
+import logging
 
 import aiohttp
 import aiosqlite
 import qrcode
 
 from aiohttp import web
+
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
+
 from aiogram.types import (
     Message,
     CallbackQuery,
@@ -50,7 +52,18 @@ from database import (
     inventory_report
 )
 
+# =================================
+# CONFIGURATION
+# =================================
+
 API_URL = "https://api.nowpayments.io/v1"
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
+)
+
+logger = logging.getLogger("LimonShop")
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
@@ -71,21 +84,33 @@ CITIES = {
     ]
 }
 
+# =================================
+# FSM
+# =================================
+
 class Shop(StatesGroup):
     city = State()
     district = State()
     selecting = State()
+
     admin_pin = State()
+
     upload_city = State()
     upload_district = State()
     upload_price = State()
     upload_photos = State()
 
+# =================================
+# KEYBOARDS
+# =================================
+
 def keyboard(items, columns=1):
+
     rows = []
     current = []
 
     for title, callback in items:
+
         current.append(
             InlineKeyboardButton(
                 text=title,
@@ -104,7 +129,9 @@ def keyboard(items, columns=1):
         inline_keyboard=rows
     )
 
+
 def main_menu():
+
     return keyboard([
         ("🛍 Գնել ապրանք", "buy"),
         ("💰 Իմ հաշվեկշիռը", "balance"),
@@ -112,7 +139,9 @@ def main_menu():
         ("🔐 Ադմինի մուտք", "admin_login")
     ])
 
+
 def admin_menu():
+
     return keyboard([
         ("📸 Ավելացնել նկարներ", "upload"),
         ("📦 Ապրանքների մնացորդ", "stock"),
@@ -122,26 +151,43 @@ def admin_menu():
         ("⬅️ Գլխավոր մենյու", "home")
     ])
 
+
 def is_admin(user_id):
     return user_id == ADMIN_ID
 
+
 async def admin_check(call):
+
     if not is_admin(call.from_user.id):
+
         await call.answer(
             "Մուտքն արգելված է։",
             show_alert=True
         )
+
         return False
 
     return True
 
-async def notify_admin(text):
+
+async def notify_admin(message):
+
     try:
-        await bot.send_message(ADMIN_ID, text)
-    except Exception as error:
-        print("ADMIN ERROR:", error)
+        await bot.send_message(
+            ADMIN_ID,
+            message
+        )
+
+    except Exception:
+        logger.exception("ADMIN ERROR")
+
+
+# =================================
+# QR CODE
+# =================================
 
 def qr_photo(address, amount):
+
     payload = f"dash:{address}?amount={amount}"
 
     qr = qrcode.make(payload)
@@ -153,6 +199,9 @@ def qr_photo(address, amount):
     image.seek(0)
 
     return image
+    # =================================
+# NOWPAYMENTS API
+# =================================
 
 async def api_request(method, endpoint, payload=None):
 
@@ -161,50 +210,107 @@ async def api_request(method, endpoint, payload=None):
         "Content-Type": "application/json"
     }
 
-    async with aiohttp.ClientSession() as session:
+    timeout = aiohttp.ClientTimeout(total=30)
+
+    async with aiohttp.ClientSession(
+        timeout=timeout
+    ) as session:
+
         async with session.request(
             method,
             API_URL + endpoint,
             headers=headers,
-            json=payload,
-            timeout=aiohttp.ClientTimeout(total=30)
+            json=payload
         ) as response:
 
-            result = await response.json(
-                content_type=None
+            raw = await response.text()
+
+            try:
+                result = json.loads(raw)
+            except json.JSONDecodeError:
+                result = {"response": raw}
+
+            logger.info(
+                "NOWPAYMENTS STATUS: %s",
+                response.status
             )
 
             if response.status >= 400:
-                raise RuntimeError(str(result))
+                logger.error(
+                    "NOWPAYMENTS ERROR: %s",
+                    result
+                )
+
+                raise RuntimeError(
+                    f"NOWPayments HTTP {response.status}: {result}"
+                )
 
             return result
 
-async def create_dash_payment(amount_usd, order_id, description="LimonShop order"):
+
+# =================================
+# CREATE DASH PAYMENT
+# =================================
+
+async def create_dash_payment(
+    amount_usd,
+    order_id,
+    description="LimonShop order"
+):
+
+    if not NOWPAYMENTS_API_KEY:
+        raise RuntimeError("API KEY missing")
+
+    if not BASE_URL.startswith("https://"):
+        raise RuntimeError("BASE_URL must use HTTPS")
+
+    payload = {
+        "price_amount": round(float(amount_usd), 2),
+        "price_currency": "usd",
+        "pay_currency": "dash",
+        "ipn_callback_url": (
+            BASE_URL.rstrip("/") +
+            "/nowpayments-ipn"
+        ),
+        "order_id": str(order_id),
+        "order_description": str(description),
+        "is_fixed_rate": True,
+        "is_fee_paid_by_user": False
+    }
 
     payment = await api_request(
         "POST",
         "/payment",
-        {
-            "price_amount": round(float(amount_usd), 2),
-            "price_currency": "usd",
-            "pay_currency": "dash",
-            "ipn_callback_url": BASE_URL.rstrip("/") + "/nowpayments-ipn",
-            "order_id": str(order_id),
-            "order_description": str(description),
-            "is_fixed_rate": True,
-            "is_fee_paid_by_user": False
-        }
+        payload
     )
 
-    required = ["payment_id", "pay_address", "pay_amount"]
+    required = [
+        "payment_id",
+        "pay_address",
+        "pay_amount"
+    ]
 
     for key in required:
-        if not payment.get(key):
+
+        if payment.get(key) is None:
             raise RuntimeError(
-                f"NOWPayments missing field: {key}. Response: {payment}"
+                f"Missing field {key}: {payment}"
             )
 
     return payment
+
+
+# =================================
+# VERIFY IPN
+# =================================
+
+def verify_ipn(payload, signature):
+
+    if not signature:
+        return False
+
+    if not NOWPAYMENTS_IPN_SECRET:
+        return False
 
     canonical = json.dumps(
         payload,
@@ -224,71 +330,89 @@ async def create_dash_payment(amount_usd, order_id, description="LimonShop order
         signature
     )
 
+
+# =================================
+# HEALTH CHECK
+# =================================
+
 async def health(request):
+
     return web.Response(
         text="LimonShop is running"
     )
 
-async def start_server():
 
-    app = web.Application()
-
-    app.router.add_get("/", health)
-
-    app.router.add_post(
-        "/nowpayments-ipn",
-        payment_webhook
-    )
-
-    runner = web.AppRunner(app)
-    await runner.setup()
-
-    port = int(os.getenv("PORT", "10000"))
-
-    site = web.TCPSite(
-        runner,
-        "0.0.0.0",
-        port
-    )
-
-    await site.start()
-
-    return runner
-    
-# ==================================================
+# =================================
 # PAYMENT WEBHOOK
-# ==================================================
+# =================================
 
 async def payment_webhook(request):
+
     try:
-        payload = await request.json()
-        signature = request.headers.get("x-nowpayments-sig")
+
+        raw = await request.read()
+
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            return web.Response(status=400)
+
+        signature = request.headers.get(
+            "x-nowpayments-sig"
+        )
 
         if not verify_ipn(payload, signature):
+            logger.warning("INVALID IPN SIGNATURE")
             return web.Response(status=401)
 
-        payment_id = str(payload.get("payment_id", ""))
+        payment_id = str(
+            payload.get("payment_id", "")
+        )
+
         status = payload.get("payment_status")
 
         if not payment_id:
             return web.Response(status=400)
 
+        logger.info(
+            "PAYMENT: %s | STATUS: %s",
+            payment_id,
+            status
+        )
+
         if status == "finished":
+
             async with aiosqlite.connect(DATABASE) as db:
+
                 async with db.execute("""
-                    SELECT o.id, o.user_id, o.city,
-                           o.district, o.total, o.status,
-                           p.amount
+                    SELECT
+                        o.id,
+                        o.user_id,
+                        o.city,
+                        o.district,
+                        o.total,
+                        o.status,
+                        p.amount
                     FROM orders o
-                    JOIN payments p ON p.order_id=o.id
+                    JOIN payments p
+                        ON p.order_id=o.id
                     WHERE p.payment_id=?
-                """, (payment_id,)) as cur:
-                    order = await cur.fetchone()
+                """, (payment_id,)) as cursor:
+
+                    order = await cursor.fetchone()
 
             if not order:
                 return web.Response(status=404)
 
-            order_id, user_id, city, district, total, order_status, expected_dash = order
+            (
+                order_id,
+                user_id,
+                city,
+                district,
+                total,
+                order_status,
+                expected_dash
+            ) = order
 
             if order_status != "pending":
                 return web.Response(text="Already processed")
@@ -311,22 +435,29 @@ async def payment_webhook(request):
 
             txid = str(payload.get("payin_hash") or "")
 
-            user = await finish_order(payment_id, txid)
+            user = await finish_order(
+                payment_id,
+                txid
+            )
 
             if user:
+
                 items = await get_order_items(order_id)
 
                 await bot.send_message(
                     user_id,
-                    f"✅ ՎՃԱՐՈՒՄԸ ՀԱՍՏԱՏՎԵԼ Է։\n\n"
-                    f"🧾 Պատվեր №{order_id}\n"
-                    f"📍 {district}\n"
-                    f"📸 Նկարների քանակ՝ {len(items)}\n"
-                    f"💵 Գումար՝ {float(total):.2f}$\n\n"
-                    "Ձեր նկարները՝"
+                    (
+                        "✅ ՎՃԱՐՈՒՄԸ ՀԱՍՏԱՏՎԵԼ Է։\n\n"
+                        f"🧾 Պատվեր №{order_id}\n"
+                        f"📍 {district}\n"
+                        f"📸 Նկարների քանակ՝ {len(items)}\n"
+                        f"💵 Գումար՝ {float(total):.2f}$\n\n"
+                        "Ձեր նկարները՝"
+                    )
                 )
 
                 for file_id, price in items:
+
                     await bot.send_photo(
                         user_id,
                         file_id,
@@ -334,16 +465,19 @@ async def payment_webhook(request):
                     )
 
                 await notify_admin(
-                    f"✅ ՆՈՐ ՎԱՃԱՌՔ\n\n"
-                    f"Պատվեր՝ №{order_id}\n"
-                    f"Հաճախորդ՝ {user_id}\n"
-                    f"Քաղաք՝ {city}\n"
-                    f"Համայնք՝ {district}\n"
-                    f"Նկարներ՝ {len(items)}\n"
-                    f"Գումար՝ {float(total):.2f}$"
+                    (
+                        "✅ ՆՈՐ ՎԱՃԱՌՔ\n\n"
+                        f"Պատվեր՝ №{order_id}\n"
+                        f"Հաճախորդ՝ {user_id}\n"
+                        f"Քաղաք՝ {city}\n"
+                        f"Համայնք՝ {district}\n"
+                        f"Նկարներ՝ {len(items)}\n"
+                        f"Գումար՝ {float(total):.2f}$"
+                    )
                 )
 
         elif status in ("failed", "expired", "refunded"):
+
             await notify_admin(
                 f"⚠️ Վճարման կարգավիճակ՝ {status}\n"
                 f"Payment ID՝ {payment_id}"
@@ -351,17 +485,52 @@ async def payment_webhook(request):
 
         return web.Response(text="OK")
 
-    except Exception as error:
-        print("WEBHOOK ERROR:", repr(error))
+    except Exception:
+        logger.exception("WEBHOOK ERROR")
         return web.Response(status=500)
 
-# ==================================================
+
+# =================================
+# WEB SERVER
+# =================================
+
+async def start_server():
+
+    app = web.Application()
+
+    app.router.add_get("/", health)
+
+    app.router.add_post(
+        "/nowpayments-ipn",
+        payment_webhook
+    )
+
+    runner = web.AppRunner(app)
+
+    await runner.setup()
+
+    port = int(os.getenv("PORT", "10000"))
+
+    site = web.TCPSite(
+        runner,
+        "0.0.0.0",
+        port
+    )
+
+    await site.start()
+
+    logger.info("WEB SERVER STARTED")
+
+    return runner
+    # =================================
 # START COMMAND
-# ==================================================
+# =================================
 
 @dp.message(Command("start"))
 async def start(message: Message, state: FSMContext):
+
     await state.clear()
+
     await add_user(message.from_user.id)
 
     await message.answer(
@@ -371,8 +540,14 @@ async def start(message: Message, state: FSMContext):
         reply_markup=main_menu()
     )
 
+
+# =================================
+# HOME
+# =================================
+
 @dp.callback_query(F.data == "home")
 async def home(call: CallbackQuery, state: FSMContext):
+
     await state.clear()
 
     await call.message.answer(
@@ -382,12 +557,14 @@ async def home(call: CallbackQuery, state: FSMContext):
 
     await call.answer()
 
-# ==================================================
-# CUSTOMER CITY SELECTION
-# ==================================================
+
+# =================================
+# BUY
+# =================================
 
 @dp.callback_query(F.data == "buy")
 async def buy(call: CallbackQuery, state: FSMContext):
+
     await state.clear()
 
     await call.message.answer(
@@ -399,13 +576,20 @@ async def buy(call: CallbackQuery, state: FSMContext):
     )
 
     await state.set_state(Shop.city)
+
     await call.answer()
+
+
+# =================================
+# CITY SELECTION
+# =================================
 
 @dp.callback_query(
     Shop.city,
     F.data.startswith("city:")
 )
 async def city_select(call: CallbackQuery, state: FSMContext):
+
     city = call.data.split(":", 1)[1]
 
     if city not in CITIES:
@@ -419,16 +603,20 @@ async def city_select(call: CallbackQuery, state: FSMContext):
     buttons = []
 
     for district, count, min_price in available:
+
         if district in CITIES[city] and count > 0:
+
             buttons.append((
                 f"🟢 {district} ({count} հատ)",
                 f"district:{district}"
             ))
 
     if not buttons:
+
         await call.message.answer(
             "Այս տարածքում նկարներ չկան։"
         )
+
         await call.answer()
         return
 
@@ -438,21 +626,26 @@ async def city_select(call: CallbackQuery, state: FSMContext):
     )
 
     await state.set_state(Shop.district)
+
     await call.answer()
 
-# ==================================================
+
+# =================================
 # DISTRICT SELECTION
-# ==================================================
+# =================================
 
 @dp.callback_query(
     Shop.district,
     F.data.startswith("district:")
 )
 async def district_select(call: CallbackQuery, state: FSMContext):
+
     data = await state.get_data()
+
     district = call.data.split(":", 1)[1]
 
     if district not in CITIES.get(data.get("city"), []):
+
         await call.answer("Սխալ համայնք։")
         return
 
@@ -462,9 +655,11 @@ async def district_select(call: CallbackQuery, state: FSMContext):
     )
 
     if not rows:
+
         await call.message.answer(
             "Այս համայնքում նկարներ չկան։"
         )
+
         await call.answer()
         return
 
@@ -476,15 +671,11 @@ async def district_select(call: CallbackQuery, state: FSMContext):
     buttons = []
 
     for item_id, file_id, price in rows:
+
         buttons.append((
             f"🍋 №{item_id} | {price:.2f}$",
             f"select:{item_id}"
         ))
-
-    buttons.append((
-        "✅ Ավարտել ընտրությունը",
-        "finish_selection"
-    ))
 
     buttons.append((
         "❌ Չեղարկել",
@@ -493,18 +684,18 @@ async def district_select(call: CallbackQuery, state: FSMContext):
 
     await call.message.answer(
         f"📍 {district}\n\n"
-        "Ընտրեք նկարները։\n"
-        "Յուրաքանչյուր նկար ունի իր գինը։",
+        "Ընտրեք նկարները։",
         reply_markup=keyboard(buttons, columns=2)
     )
 
     await state.set_state(Shop.selecting)
+
     await call.answer()
 
-# ==================================================
-# SELECT / UNSELECT PHOTO
-# ==================================================
 
+# =================================
+# SELECT ITEM
+# =================================
 
 @dp.callback_query(
     Shop.selecting,
@@ -521,19 +712,24 @@ async def select_item(call: CallbackQuery, state: FSMContext):
     item = await get_inventory_item(item_id)
 
     if not item:
+
         await call.answer(
             "Ապրանքն արդեն վաճառված է։",
             show_alert=True
         )
+
         return
 
     data = await state.get_data()
 
-    if item[2] != data.get("city") or item[3] != data.get("district"):
+    if (
+        item[2] != data.get("city")
+        or item[3] != data.get("district")
+    ):
+
         await call.answer("Սխալ համայնք։")
         return
 
-    # Մեկ ապրանքի ընտրություն
     await state.update_data(
         selected=[item_id],
         total=float(item[4])
@@ -546,6 +742,7 @@ async def select_item(call: CallbackQuery, state: FSMContext):
         f"🍋 Ապրանք՝ {item_id}\n"
         f"📍 Համայնք՝ {data['district']}\n"
         f"💵 Գին՝ {float(item[4]):.2f}$",
+
         reply_markup=keyboard([
             ("💎 Անցնել DASH վճարման", "pay_order"),
             ("❌ Չեղարկել", "stop_selection")
@@ -553,34 +750,41 @@ async def select_item(call: CallbackQuery, state: FSMContext):
     )
 
 
-# ==================================================
+# =================================
 # FINISH SELECTION
-# ==================================================
+# =================================
 
 @dp.callback_query(
     Shop.selecting,
     F.data == "finish_selection"
 )
 async def finish_selection(call: CallbackQuery, state: FSMContext):
+
     data = await state.get_data()
+
     selected = data.get("selected", [])
 
     if not selected:
+
         await call.answer(
             "Ընտրեք առնվազն մեկ նկար։",
             show_alert=True
         )
+
         return
 
     items = []
 
     for item_id in selected:
+
         item = await get_inventory_item(item_id)
 
         if not item:
+
             await call.message.answer(
                 f"Նկար №{item_id} այլևս հասանելի չէ։"
             )
+
             await call.answer()
             return
 
@@ -602,6 +806,7 @@ async def finish_selection(call: CallbackQuery, state: FSMContext):
         f"📍 Համայնք՝ {data['district']}\n"
         f"📸 Նկարներ՝ {len(items)}\n"
         f"💰 Ընդհանուր՝ {total:.2f} USD",
+
         reply_markup=keyboard([
             ("💎 Վճարել DASH-ով", "pay_order"),
             ("❌ Չեղարկել", "stop_selection")
@@ -610,12 +815,14 @@ async def finish_selection(call: CallbackQuery, state: FSMContext):
 
     await call.answer()
 
-# ==================================================
+
+# =================================
 # STOP SELECTION
-# ==================================================
+# =================================
 
 @dp.callback_query(F.data == "stop_selection")
 async def stop_selection(call: CallbackQuery, state: FSMContext):
+
     await state.clear()
 
     await call.message.answer(
@@ -624,10 +831,9 @@ async def stop_selection(call: CallbackQuery, state: FSMContext):
     )
 
     await call.answer()
-    
-# ==================================================
+    # =================================
 # CUSTOMER PAYMENT
-# ==================================================
+# =================================
 
 @dp.callback_query(F.data == "pay_order")
 async def pay_order(call: CallbackQuery, state: FSMContext):
@@ -636,7 +842,10 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
     selected = data.get("selected", [])
 
     if not selected:
-        await call.answer("Պատվեր չկա։", show_alert=True)
+        await call.answer(
+            "Պատվեր չկա։",
+            show_alert=True
+        )
         return
 
     await call.answer()
@@ -648,22 +857,28 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
     order_id = None
 
     try:
+
         items = []
 
         for item_id in selected:
+
             item = await get_inventory_item(item_id)
 
             if not item:
-                await call.message.answer(
+                raise RuntimeError(
                     f"Նկար №{item_id} այլևս հասանելի չէ։"
                 )
-                return
 
             items.append((
                 item[0],
                 item[1],
                 float(item[4])
             ))
+
+        total = round(
+            sum(item[2] for item in items),
+            2
+        )
 
         order_id, total = await create_order(
             call.from_user.id,
@@ -690,6 +905,7 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
 
         await call.message.answer_photo(
             qr_photo(address, dash_amount),
+
             caption=(
                 "💎 DASH ՎՃԱՐՈՒՄ\n\n"
                 f"🧾 Պատվեր №{order_id}\n"
@@ -701,7 +917,9 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
                 "📷 Սկանավորեք QR կոդը։\n"
                 "Վճարումը կհաստատվի ավտոմատ։"
             ),
+
             parse_mode="Markdown",
+
             reply_markup=keyboard([
                 ("📋 Պատճենել հասցեն", f"copy:{order_id}"),
                 ("❌ Չեղարկել պատվերը", f"cancel:{order_id}")
@@ -709,19 +927,24 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
         )
 
         await notify_admin(
-            f"🛍 ՆՈՐ ՊԱՏՎԵՐ\n\n"
-            f"№{order_id}\n"
-            f"Հաճախորդ՝ {call.from_user.id}\n"
-            f"Համայնք՝ {data['district']}\n"
-            f"Նկարներ՝ {len(items)}\n"
-            f"Գումար՝ {total:.2f}$\n"
-            f"DASH՝ {dash_amount:.8f}"
+            (
+                "🛍 ՆՈՐ ՊԱՏՎԵՐ\n\n"
+                f"№{order_id}\n"
+                f"Հաճախորդ՝ {call.from_user.id}\n"
+                f"Համայնք՝ {data['district']}\n"
+                f"Նկարներ՝ {len(items)}\n"
+                f"Գումար՝ {total:.2f}$\n"
+                f"DASH՝ {dash_amount:.8f}"
+            )
         )
 
         await state.clear()
 
     except Exception as error:
-        print("PAYMENT ERROR:", repr(error))
+
+        logger.exception(
+            "PAYMENT ERROR"
+        )
 
         if order_id:
             await cancel_order(
@@ -730,35 +953,44 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
             )
 
         await call.message.answer(
-            "⚠️ Վճարում ստեղծել չհաջողվեց։"
+            "⚠️ Վճարում ստեղծել չհաջողվեց։\n\n"
+            "Խնդրում ենք փորձել ավելի ուշ։"
         )
 
-# ==================================================
-# COPY ADDRESS
-# ==================================================
+
+# =================================
+# COPY DASH ADDRESS
+# =================================
 
 @dp.callback_query(F.data.startswith("copy:"))
 async def copy_address(call: CallbackQuery):
 
     try:
-        order_id = int(call.data.split(":")[1])
+        order_id = int(
+            call.data.split(":")[1]
+        )
+
     except ValueError:
         await call.answer("Սխալ պատվեր։")
         return
 
     async with aiosqlite.connect(DATABASE) as db:
+
         async with db.execute("""
             SELECT address, payment_id
             FROM payments
             WHERE order_id=?
-        """, (order_id,)) as cur:
-            row = await cur.fetchone()
+        """, (order_id,)) as cursor:
+
+            row = await cursor.fetchone()
 
     if not row:
+
         await call.answer(
             "Հասցեն չի գտնվել։",
             show_alert=True
         )
+
         return
 
     await call.message.answer(
@@ -766,17 +998,23 @@ async def copy_address(call: CallbackQuery):
         parse_mode="Markdown"
     )
 
-    await call.answer("Հասցեն ուղարկվեց։")
+    await call.answer(
+        "Հասցեն ուղարկվեց։"
+    )
 
-# ==================================================
+
+# =================================
 # CANCEL ORDER
-# ==================================================
+# =================================
 
 @dp.callback_query(F.data.startswith("cancel:"))
 async def cancel_user_order(call: CallbackQuery):
 
     try:
-        order_id = int(call.data.split(":")[1])
+        order_id = int(
+            call.data.split(":")[1]
+        )
+
     except ValueError:
         await call.answer("Սխալ պատվեր։")
         return
@@ -787,6 +1025,7 @@ async def cancel_user_order(call: CallbackQuery):
     )
 
     if success:
+
         await call.message.answer(
             "❌ Պատվերը չեղարկվեց։"
         )
@@ -794,21 +1033,26 @@ async def cancel_user_order(call: CallbackQuery):
         await notify_admin(
             f"Չեղարկվել է պատվեր №{order_id}"
         )
+
     else:
+
         await call.message.answer(
             "Պատվերը հնարավոր չէ չեղարկել։"
         )
 
     await call.answer()
 
-# ==================================================
+
+# =================================
 # CUSTOMER BALANCE
-# ==================================================
+# =================================
 
 @dp.callback_query(F.data == "balance")
 async def show_balance(call: CallbackQuery):
 
-    value = await balance(call.from_user.id)
+    value = await balance(
+        call.from_user.id
+    )
 
     await call.message.answer(
         f"💰 Ձեր հաշվեկշիռը՝ {value:.2f} USD"
@@ -816,29 +1060,41 @@ async def show_balance(call: CallbackQuery):
 
     await call.answer()
 
-# ==================================================
+
+# =================================
 # CUSTOMER ORDERS
-# ==================================================
+# =================================
 
 @dp.callback_query(F.data == "my_orders")
 async def my_orders(call: CallbackQuery):
 
     async with aiosqlite.connect(DATABASE) as db:
+
         async with db.execute("""
-            SELECT id, city, district, total, status
+            SELECT
+                id,
+                city,
+                district,
+                total,
+                status
             FROM orders
             WHERE user_id=?
             ORDER BY id DESC
             LIMIT 20
-        """, (call.from_user.id,)) as cur:
-            rows = await cur.fetchall()
+        """, (call.from_user.id,)) as cursor:
+
+            rows = await cursor.fetchall()
 
     if not rows:
+
         await call.message.answer(
             "Պատվերներ դեռ չկան։"
         )
+
     else:
+
         for row in rows:
+
             await call.message.answer(
                 f"🧾 Պատվեր №{row[0]}\n"
                 f"🏙 {row[1]}\n"
@@ -848,31 +1104,54 @@ async def my_orders(call: CallbackQuery):
             )
 
     await call.answer()
-
-# ==================================================
-# ADMIN LOGIN
-# ==================================================
+    # =================================
+# ADMIN LOGIN COMMAND
+# =================================
 
 @dp.message(Command("admin"))
-async def admin_command(message: Message, state: FSMContext):
+async def admin_command(
+    message: Message,
+    state: FSMContext
+):
 
     if not is_admin(message.from_user.id):
         return
 
     await state.clear()
-    await state.set_state(Shop.admin_pin)
 
-    await message.answer("🔐 Մուտքագրեք ադմինի PIN-ը։")
+    await state.set_state(
+        Shop.admin_pin
+    )
+
+    await message.answer(
+        "🔐 Մուտքագրեք ադմինի PIN-ը։"
+    )
+
+
+# =================================
+# ADMIN LOGIN BUTTON
+# =================================
 
 @dp.callback_query(F.data == "admin_login")
-async def admin_login(call: CallbackQuery, state: FSMContext):
+async def admin_login(
+    call: CallbackQuery,
+    state: FSMContext
+):
 
     if not is_admin(call.from_user.id):
-        await call.answer("Մուտքն արգելված է.", show_alert=True)
+
+        await call.answer(
+            "Մուտքն արգելված է։",
+            show_alert=True
+        )
+
         return
 
     await state.clear()
-    await state.set_state(Shop.admin_pin)
+
+    await state.set_state(
+        Shop.admin_pin
+    )
 
     await call.message.answer(
         "🔐 Մուտքագրեք ադմինի PIN-ը։"
@@ -880,16 +1159,30 @@ async def admin_login(call: CallbackQuery, state: FSMContext):
 
     await call.answer()
 
+
+# =================================
+# ADMIN PIN
+# =================================
+
 @dp.message(Shop.admin_pin)
-async def admin_pin(message: Message, state: FSMContext):
+async def admin_pin(
+    message: Message,
+    state: FSMContext
+):
 
     if not is_admin(message.from_user.id):
+
         await state.clear()
         return
 
     if message.text != ADMIN_PIN:
+
         await state.clear()
-        await message.answer("❌ Սխալ PIN։")
+
+        await message.answer(
+            "❌ Սխալ PIN։"
+        )
+
         return
 
     await state.clear()
@@ -899,12 +1192,16 @@ async def admin_pin(message: Message, state: FSMContext):
         reply_markup=admin_menu()
     )
 
-# ==================================================
-# ADMIN UPLOAD
-# ==================================================
+
+# =================================
+# UPLOAD START
+# =================================
 
 @dp.callback_query(F.data == "upload")
-async def upload_start(call: CallbackQuery, state: FSMContext):
+async def upload_start(
+    call: CallbackQuery,
+    state: FSMContext
+):
 
     if not await admin_check(call):
         return
@@ -913,20 +1210,32 @@ async def upload_start(call: CallbackQuery, state: FSMContext):
 
     await call.message.answer(
         "Ընտրեք տարածքը։",
+
         reply_markup=keyboard([
             (city, f"uploadcity:{city}")
             for city in CITIES
         ])
     )
 
-    await state.set_state(Shop.upload_city)
+    await state.set_state(
+        Shop.upload_city
+    )
+
     await call.answer()
+
+
+# =================================
+# UPLOAD CITY
+# =================================
 
 @dp.callback_query(
     Shop.upload_city,
     F.data.startswith("uploadcity:")
 )
-async def upload_city_select(call: CallbackQuery, state: FSMContext):
+async def upload_city_select(
+    call: CallbackQuery,
+    state: FSMContext
+):
 
     if not await admin_check(call):
         return
@@ -934,36 +1243,62 @@ async def upload_city_select(call: CallbackQuery, state: FSMContext):
     city = call.data.split(":", 1)[1]
 
     if city not in CITIES:
-        await call.answer("Սխալ տարածք։")
+
+        await call.answer(
+            "Սխալ տարածք։"
+        )
+
         return
 
-    await state.update_data(city=city)
+    await state.update_data(
+        city=city
+    )
 
     await call.message.answer(
         "Ընտրեք համայնքը։",
+
         reply_markup=keyboard([
             (district, f"uploaddistrict:{district}")
             for district in CITIES[city]
         ])
     )
 
-    await state.set_state(Shop.upload_district)
+    await state.set_state(
+        Shop.upload_district
+    )
+
     await call.answer()
+
+
+# =================================
+# UPLOAD DISTRICT
+# =================================
 
 @dp.callback_query(
     Shop.upload_district,
     F.data.startswith("uploaddistrict:")
 )
-async def upload_district_select(call: CallbackQuery, state: FSMContext):
+async def upload_district_select(
+    call: CallbackQuery,
+    state: FSMContext
+):
 
     if not await admin_check(call):
         return
 
     district = call.data.split(":", 1)[1]
+
     data = await state.get_data()
 
-    if district not in CITIES.get(data.get("city"), []):
-        await call.answer("Սխալ համայնք։")
+    if district not in CITIES.get(
+        data.get("city"),
+        []
+    ):
+
+        await call.answer(
+            "Սխալ համայնք։"
+        )
+
         return
 
     await state.update_data(
@@ -971,7 +1306,9 @@ async def upload_district_select(call: CallbackQuery, state: FSMContext):
         upload_ids=[]
     )
 
-    await state.set_state(Shop.upload_price)
+    await state.set_state(
+        Shop.upload_price
+    )
 
     await call.message.answer(
         "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\n"
@@ -980,71 +1317,131 @@ async def upload_district_select(call: CallbackQuery, state: FSMContext):
 
     await call.answer()
 
+
+# =================================
+# UPLOAD PRICE
+# =================================
+
 @dp.message(Shop.upload_price)
-async def upload_price(message: Message, state: FSMContext):
+async def upload_price(
+    message: Message,
+    state: FSMContext
+):
 
     if not is_admin(message.from_user.id):
+
         await state.clear()
         return
 
     try:
-        price = float(message.text.replace(",", "."))
+
+        price = float(
+            message.text.replace(",", ".")
+        )
 
         if not 0 < price <= 100000:
             raise ValueError
 
-    except (ValueError, AttributeError):
-        await message.answer("❌ Սխալ գին։")
+    except (
+        ValueError,
+        AttributeError
+    ):
+
+        await message.answer(
+            "❌ Սխալ գին։"
+        )
+
         return
 
-    await state.update_data(price=price)
-    await state.set_state(Shop.upload_photos)
+    await state.update_data(
+        price=price
+    )
+
+    await state.set_state(
+        Shop.upload_photos
+    )
 
     await message.answer(
         "📸 Ուղարկեք նկարները։\n"
         "Կարող եք ուղարկել բազմաթիվ նկարներ։\n\n"
         "Ավարտելուց հետո սեղմեք պահպանել։",
+
         reply_markup=keyboard([
             ("✅ Պահպանել նկարները", "save_upload"),
             ("❌ Չեղարկել", "stop_upload")
         ])
     )
 
-@dp.message(Shop.upload_photos, F.photo)
-async def upload_photo(message: Message, state: FSMContext):
+
+# =================================
+# UPLOAD PHOTO
+# =================================
+
+@dp.message(
+    Shop.upload_photos,
+    F.photo
+)
+async def upload_photo(
+    message: Message,
+    state: FSMContext
+):
 
     if not is_admin(message.from_user.id):
+
         await state.clear()
         return
 
     data = await state.get_data()
-    ids = data.get("upload_ids", [])
 
-    ids.append(message.photo[-1].file_id)
+    ids = data.get(
+        "upload_ids",
+        []
+    )
 
-    await state.update_data(upload_ids=ids)
+    ids.append(
+        message.photo[-1].file_id
+    )
+
+    await state.update_data(
+        upload_ids=ids
+    )
 
     await message.answer(
         f"📸 Ավելացված է՝ {len(ids)} նկար։"
     )
 
+
+# =================================
+# SAVE UPLOAD
+# =================================
+
 @dp.callback_query(F.data == "save_upload")
-async def save_upload(call: CallbackQuery, state: FSMContext):
+async def save_upload(
+    call: CallbackQuery,
+    state: FSMContext
+):
 
     if not await admin_check(call):
         return
 
     data = await state.get_data()
-    ids = data.get("upload_ids", [])
+
+    ids = data.get(
+        "upload_ids",
+        []
+    )
 
     if not ids:
+
         await call.answer(
             "Նկարներ չկան։",
             show_alert=True
         )
+
         return
 
     try:
+
         await add_inventory(
             ids,
             data["city"],
@@ -1058,13 +1455,17 @@ async def save_upload(call: CallbackQuery, state: FSMContext):
             f"📍 {data['district']}\n"
             f"📸 Քանակ՝ {len(ids)}\n"
             f"💵 Մեկ նկարը՝ {data['price']:.2f}$\n"
-            f"💰 Ընդհանուր՝ {len(ids) * data['price']:.2f}$"
+            f"💰 Ընդհանուր՝ "
+            f"{len(ids) * data['price']:.2f}$"
         )
 
         await state.clear()
 
-    except Exception as error:
-        print("UPLOAD ERROR:", repr(error))
+    except Exception:
+
+        logger.exception(
+            "UPLOAD ERROR"
+        )
 
         await call.message.answer(
             "⚠️ Նկարները պահպանել չհաջողվեց։"
@@ -1072,8 +1473,16 @@ async def save_upload(call: CallbackQuery, state: FSMContext):
 
     await call.answer()
 
+
+# =================================
+# STOP UPLOAD
+# =================================
+
 @dp.callback_query(F.data == "stop_upload")
-async def stop_upload(call: CallbackQuery, state: FSMContext):
+async def stop_upload(
+    call: CallbackQuery,
+    state: FSMContext
+):
 
     if not await admin_check(call):
         return
@@ -1085,10 +1494,9 @@ async def stop_upload(call: CallbackQuery, state: FSMContext):
     )
 
     await call.answer()
-
-# ==================================================
+# =================================
 # ADMIN INVENTORY
-# ==================================================
+# =================================
 
 @dp.callback_query(F.data == "stock")
 async def stock(call: CallbackQuery):
@@ -1099,13 +1507,17 @@ async def stock(call: CallbackQuery):
     rows = await inventory_report()
 
     if not rows:
+
         await call.message.answer(
             "Ապրանքներ դեռ չկան։"
         )
+
     else:
+
         text = "📦 ԱՊՐԱՆՔՆԵՐԻ ՄՆԱՑՈՐԴ\n\n"
 
         for city, district, total, sold, available in rows:
+
             text += (
                 f"🏙 {city}\n"
                 f"📍 {district}\n"
@@ -1118,9 +1530,10 @@ async def stock(call: CallbackQuery):
 
     await call.answer()
 
-# ==================================================
-# ADMIN REPORTS
-# ==================================================
+
+# =================================
+# TODAY REPORT
+# =================================
 
 @dp.callback_query(F.data == "report_today")
 async def report_today(call: CallbackQuery):
@@ -1138,6 +1551,11 @@ async def report_today(call: CallbackQuery):
 
     await call.answer()
 
+
+# =================================
+# 30 DAYS REPORT
+# =================================
+
 @dp.callback_query(F.data == "report_month")
 async def report_month(call: CallbackQuery):
 
@@ -1154,9 +1572,10 @@ async def report_month(call: CallbackQuery):
 
     await call.answer()
 
-# ==================================================
+
+# =================================
 # ADMIN ORDER HISTORY
-# ==================================================
+# =================================
 
 @dp.callback_query(F.data == "admin_orders")
 async def admin_orders_view(call: CallbackQuery):
@@ -1165,19 +1584,33 @@ async def admin_orders_view(call: CallbackQuery):
         return
 
     async with aiosqlite.connect(DATABASE) as db:
+
         async with db.execute("""
-            SELECT id, user_id, city, district,
-                   total, status, created_at
+            SELECT
+                id,
+                user_id,
+                city,
+                district,
+                total,
+                status,
+                created_at
             FROM orders
             ORDER BY id DESC
             LIMIT 30
-        """) as cur:
-            rows = await cur.fetchall()
+        """) as cursor:
+
+            rows = await cursor.fetchall()
 
     if not rows:
-        await call.message.answer("Պատվերներ չկան։")
+
+        await call.message.answer(
+            "Պատվերներ չկան։"
+        )
+
     else:
+
         for row in rows:
+
             await call.message.answer(
                 f"🧾 №{row[0]}\n"
                 f"Հաճախորդ՝ {row[1]}\n"
@@ -1190,12 +1623,16 @@ async def admin_orders_view(call: CallbackQuery):
 
     await call.answer()
 
-# ==================================================
+
+# =================================
 # CANCEL FSM
-# ==================================================
+# =================================
 
 @dp.message(Command("cancel"))
-async def cancel_state(message: Message, state: FSMContext):
+async def cancel_state(
+    message: Message,
+    state: FSMContext
+):
 
     await state.clear()
 
@@ -1204,9 +1641,10 @@ async def cancel_state(message: Message, state: FSMContext):
         reply_markup=main_menu()
     )
 
-# ==================================================
+
+# =================================
 # MAIN
-# ==================================================
+# =================================
 
 async def main():
 
@@ -1214,14 +1652,23 @@ async def main():
 
     runner = await start_server()
 
-    print("🍋 LIMONSHOP STARTED")
+    logger.info("🍋 LIMONSHOP STARTED")
 
     try:
+
         await dp.start_polling(bot)
 
     finally:
+
         await runner.cleanup()
+
         await bot.session.close()
 
+
+# =================================
+# RUN BOT
+# =================================
+
 if __name__ == "__main__":
+
     asyncio.run(main())
