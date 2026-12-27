@@ -288,3 +288,39 @@ async def admin_orders():
             FROM orders ORDER BY id DESC LIMIT 30
         """) as cur:
             return await cur.fetchall()
+            async def products_for_region(city, district):
+    async with aiosqlite.connect(DATABASE) as db:
+        async with db.execute("""
+            SELECT p.id,p.name,p.size,p.price,p.photo_id
+            FROM products p
+            JOIN product_regions r ON r.product_id=p.id
+            WHERE p.active=1 AND r.city=? AND r.district=?
+        """, (city, district)) as cur:
+            return await cur.fetchall()
+
+
+async def set_product_regions(product_id, regions):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute(
+            "DELETE FROM product_regions WHERE product_id=?",
+            (product_id,)
+        )
+
+        for city, district in regions:
+            await db.execute("""
+                INSERT OR IGNORE INTO product_regions
+                (product_id,city,district)
+                VALUES(?,?,?)
+            """, (product_id, city, district))
+
+        await db.commit()
+
+
+async def add_product(name, size, price, photo_id=None):
+    async with aiosqlite.connect(DATABASE) as db:
+        cur = await db.execute("""
+            INSERT INTO products(name,size,price,photo_id)
+            VALUES(?,?,?,?)
+        """, (name, size, price, photo_id))
+        await db.commit()
+        return cur.lastrowid
