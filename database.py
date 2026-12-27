@@ -317,12 +317,12 @@ async def sales_report(days):
         datetime.now(timezone.utc) - timedelta(days=days)
     ).isoformat()
 
-    async with aiosqlite.connect(DATABASE) as db:
-        async with db.execute("""
-            SELECT COUNT(*), COALESCE(SUM(amount), 0)
-            FROM sales WHERE created_at >= ?
-        """, (since,)) as cur:
-            return await cur.fetchone()
+  async with aiosqlite.connect(DATABASE) as db:
+    async with db.execute("""
+        SELECT COUNT(*), COALESCE(SUM(amount), 0)
+        FROM sales WHERE created_at >= ?
+    """, (since,)) as cur:
+        return await cur.fetchone()
 
 
 async def inventory_report():
@@ -337,7 +337,9 @@ async def inventory_report():
             ORDER BY city, district
         """) as cur:
             return await cur.fetchall()
-            async def get_admin_pin(default_pin):
+
+
+async def get_admin_pin(default_pin):
     async with aiosqlite.connect(DATABASE) as db:
         await db.execute("""
             CREATE TABLE IF NOT EXISTS settings (
@@ -362,12 +364,71 @@ async def inventory_report():
 
         return str(default_pin)
 
+
 async def set_admin_pin(new_pin):
     async with aiosqlite.connect(DATABASE) as db:
         await db.execute("""
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            )
+
+            async with aiosqlite.connect(DATABASE) as db:
+    async with db.execute("""
+        SELECT COUNT(*), COALESCE(SUM(amount), 0)
+        FROM sales WHERE created_at >= ?
+    """, (since,)) as cur:
+        return await cur.fetchone()
+
+
+async def inventory_report():
+    async with aiosqlite.connect(DATABASE) as db:
+        async with db.execute("""
+            SELECT city, district,
+            COUNT(*),
+            SUM(CASE WHEN status='sold' THEN 1 ELSE 0 END),
+            SUM(CASE WHEN status='available' THEN 1 ELSE 0 END)
+            FROM inventory
+            GROUP BY city, district
+            ORDER BY city, district
+        """) as cur:
+            return await cur.fetchall()
+
+
+async def get_admin_pin(default_pin):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
+
+        async with db.execute(
+            "SELECT value FROM settings WHERE key='admin_pin'"
+        ) as cur:
+            row = await cur.fetchone()
+
+        if row:
+            return row[0]
+
+        await db.execute(
+            "INSERT INTO settings(key, value) VALUES('admin_pin', ?)",
+            (str(default_pin),)
+        )
+        await db.commit()
+
+        return str(default_pin)
+
+
+async def set_admin_pin(new_pin):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
             )
         """)
 
