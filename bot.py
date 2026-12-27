@@ -1284,7 +1284,28 @@ async def upload_city_select(
     Shop.upload_district,
     F.data.startswith("uploaddistrict:")
 )
-async def upload_district_select(    await state.set_state(Shop.upload_weight)
+async def upload_district_select(
+    call: CallbackQuery,
+    state: FSMContext
+):
+
+    if not await admin_check(call):
+        return
+
+    district = call.data.split(":", 1)[1]
+
+    data = await state.get_data()
+
+    if district not in CITIES.get(data.get("city"), []):
+        await call.answer("Սխալ համայնք։")
+        return
+
+    await state.update_data(
+        district=district,
+        upload_ids=[]
+    )
+
+    await state.set_state(Shop.upload_weight)
 
     await call.message.answer(
         "⚖️ Ընտրեք նկարի քաշը։",
@@ -1293,11 +1314,21 @@ async def upload_district_select(    await state.set_state(Shop.upload_weight)
             ("1 կգ", "weight:1")
         ])
     )
+
+    await call.answer()
+
+# =================================
+# UPLOAD WEIGHT
+# =================================
+
 @dp.callback_query(
     Shop.upload_weight,
     F.data.startswith("weight:")
 )
-async def upload_weight_select(call: CallbackQuery, state: FSMContext):
+async def upload_weight_select(
+    call: CallbackQuery,
+    state: FSMContext
+):
 
     if not await admin_check(call):
         return
@@ -1321,44 +1352,7 @@ async def upload_weight_select(call: CallbackQuery, state: FSMContext):
     )
 
     await call.answer()
-    await call.answer()
-    call: CallbackQuery,
-    state: FSMContext
-):
 
-    if not await admin_check(call):
-        return
-
-    district = call.data.split(":", 1)[1]
-
-    data = await state.get_data()
-
-    if district not in CITIES.get(
-        data.get("city"),
-        []
-    ):
-
-        await call.answer(
-            "Սխալ համայնք։"
-        )
-
-        return
-
-    await state.update_data(
-        district=district,
-        upload_ids=[]
-    )
-
-    await state.set_state(
-        Shop.upload_price
-    )
-
-    await call.message.answer(
-        "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\n"
-        "Օրինակ՝ 0.50"
-    )
-
-    await call.answer()
 
 
 # =================================
