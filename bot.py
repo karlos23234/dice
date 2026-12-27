@@ -1581,6 +1581,42 @@ async def report_month(call: CallbackQuery):
 
     await call.answer()
 
+# =================================
+# CHANGE ADMIN PIN
+# =================================
+
+@dp.callback_query(F.data == "change_pin")
+async def change_pin(call: CallbackQuery, state: FSMContext):
+    if not await admin_check(call):
+        return
+
+    await state.clear()
+    await state.set_state(Shop.change_admin_pin)
+
+    await call.message.answer("🔑 Մուտքագրեք նոր PIN-ը։")
+    await call.answer()
+
+
+@dp.message(Shop.change_admin_pin)
+async def save_new_admin_pin(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+
+    new_pin = (message.text or "").strip()
+
+    if not new_pin.isdigit() or not 4 <= len(new_pin) <= 12:
+        await message.answer("❌ PIN-ը պետք է լինի 4-12 թվանշան։")
+        return
+
+    await set_admin_pin(new_pin)
+    await state.clear()
+
+    await message.answer(
+        "✅ PIN-ը հաջողությամբ փոխվեց։",
+        reply_markup=admin_menu()
+    )
+
 
 # =================================
 # ADMIN ORDER HISTORY
