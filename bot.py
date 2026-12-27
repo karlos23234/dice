@@ -876,7 +876,7 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
                 float(item[4])
             ))
 
-        total = round(
+                total = round(
             sum(item[2] for item in items),
             2
         )
@@ -897,7 +897,7 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
         address = payment["pay_address"]
         dash_amount = float(payment["pay_amount"])
 
-                await save_payment(
+        await save_payment(
             order_id,
             payment_id,
             address,
