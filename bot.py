@@ -85,7 +85,7 @@ def admin_menu():
         ("➕ Ապրանք ավելացնել", "admin_add"),
         ("🗑 Ապրանք հեռացնել", "admin_delete"),
         ("💰 Հաճախորդի հաշվեկշիռ", "admin_balance")
-    ])
+    ])  ("🔐 Ադմինի մուտք", "admin_login")
 
 def qr_photo(address, amount):
     payload = f"dash:{address}?amount={amount}"
