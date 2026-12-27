@@ -875,7 +875,7 @@ async def upload_weight_select(call: CallbackQuery, state: FSMContext):
     await call.message.answer(
         f"⚖️ Քաշ՝ {weight}\n"
         "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\n"
-        "Օրինակ՝ 0.50"
+        "Օրինակ՝ 10.50$"
     )
     await call.answer()
 
@@ -885,7 +885,7 @@ async def upload_weight_select(call: CallbackQuery, state: FSMContext):
     if not await admin_check(call):
         return
     weight = call.data.split(":", 1)[1]
-    if weight not in ("0.5kg", "1kg"):
+    if weight not in ("0.5G", "1G"):
         await call.answer("Սխալ քաշ։")
         return
     await state.update_data(weight=weight)
@@ -893,7 +893,7 @@ async def upload_weight_select(call: CallbackQuery, state: FSMContext):
     await call.message.answer(
         f"⚖️ Քաշ՝ {weight}\n"
         "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\n"
-        "Օրինակ՝ 0.50"
+        "Օրինակ՝ 10.50$"
     )
     await call.answer()
 
