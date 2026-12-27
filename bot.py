@@ -145,7 +145,6 @@ def main_menu():
 
 
 def admin_menu():
-
     return keyboard([
         ("📸 Ավելացնել նկարներ", "upload"),
         ("📦 Ապրանքների մնացորդ", "stock"),
