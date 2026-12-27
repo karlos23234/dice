@@ -12,6 +12,8 @@ services:
       mountPath: /var/data
       sizeGB: 1
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
       - key: BOT_TOKEN
         sync: false
       - key: ADMIN_ID
