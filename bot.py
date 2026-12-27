@@ -505,11 +505,13 @@ async def district_select(call: CallbackQuery, state: FSMContext):
 # SELECT / UNSELECT PHOTO
 # ==================================================
 
+
 @dp.callback_query(
     Shop.selecting,
     F.data.startswith("select:")
 )
 async def select_item(call: CallbackQuery, state: FSMContext):
+
     try:
         item_id = int(call.data.split(":")[1])
     except ValueError:
@@ -520,7 +522,7 @@ async def select_item(call: CallbackQuery, state: FSMContext):
 
     if not item:
         await call.answer(
-            "Նկարը հասանելի չէ։",
+            "Ապրանքն արդեն վաճառված է։",
             show_alert=True
         )
         return
@@ -528,23 +530,28 @@ async def select_item(call: CallbackQuery, state: FSMContext):
     data = await state.get_data()
 
     if item[2] != data.get("city") or item[3] != data.get("district"):
-        await call.answer("Նկարը այլ համայնքից է։")
+        await call.answer("Սխալ համայնք։")
         return
 
-    selected = data.get("selected", [])
-
-    if item_id in selected:
-        selected.remove(item_id)
-        message = "Նկարը հանվեց ընտրությունից։"
-    else:
-        selected.append(item_id)
-        message = "Նկարը ավելացվեց ընտրությանը։"
-
-    await state.update_data(selected=selected)
-
-    await call.answer(
-        f"{message} Ընտրված՝ {len(selected)} հատ։"
+    # Մեկ ապրանքի ընտրություն
+    await state.update_data(
+        selected=[item_id],
+        total=float(item[4])
     )
+
+    await call.answer("Ապրանքն ընտրվեց։")
+
+    await call.message.answer(
+        "🧾 ՊԱՏՎԵՐԻ ԱՄՓՈՓՈՒՄ\n\n"
+        f"🍋 Ապրանք՝ {item_id}\n"
+        f"📍 Համայնք՝ {data['district']}\n"
+        f"💵 Գին՝ {float(item[4]):.2f}$",
+        reply_markup=keyboard([
+            ("💎 Անցնել DASH վճարման", "pay_order"),
+            ("❌ Չեղարկել", "stop_selection")
+        ])
+    )
+
 
 # ==================================================
 # FINISH SELECTION
