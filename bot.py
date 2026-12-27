@@ -70,9 +70,7 @@ def keyboard(items):
 
 
 
-def main_menu():
-    buttons = [
-        
+
 def main_menu():
     buttons = [
         ("🛍 Նոր պատվեր", "new_order"),
@@ -86,7 +84,7 @@ def main_menu():
 
 
 def admin_menu():
-    return keyboard([
+    buttons = [
         ("📦 Պատվերներ", "admin_orders"),
         ("🍋 Ապրանքներ", "admin_products"),
         ("💵 Գների փոփոխում", "admin_prices"),
@@ -94,7 +92,9 @@ def admin_menu():
         ("➕ Ապրանք ավելացնել", "admin_add"),
         ("🗑 Ապրանք հեռացնել", "admin_delete"),
         ("💰 Հաճախորդի հաշվեկշիռ", "admin_balance")
-    ])
+    ]
+    return keyboard(buttons)
+
 
 
 def qr_photo(address, amount):
