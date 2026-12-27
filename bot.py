@@ -4,7 +4,6 @@ import logging
 import os
 from decimal import Decimal
 
-import aiosqlite
 import qrcode
 from aiohttp import web
 
@@ -26,7 +25,6 @@ from config import (
     ADMIN_PIN,
     BOT_TOKEN,
     DASH_ADDRESS,
-    DATABASE,
 )
 from database import (
     add_inventory,
@@ -380,11 +378,15 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
     selected = data.get("selected", [])
 
     if not selected:
-        await call.answer("Պատվեր չկա։", show_alert=True)
+        await call.answer("Պատվեր չկա (նորից ընտրեք ապրանքը)։", show_alert=True)
+        return
+
+    if not DASH_ADDRESS:
+        await call.answer("DASH հասցեն կարգավորված չէ։", show_alert=True)
         return
 
     await call.answer()
-    await call.message.answer("⏳ Հաշվարկում եմ DASH փոխարժեքը և ստեղծում պատվերը...")
+    status_msg = await call.message.answer("⏳ Հաշվարկում եմ DASH փոխարժեքը և ստեղծում պատվերը...")
 
     order_id = None
     try:
@@ -404,8 +406,11 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
         )
 
         rate = await dash_usd()
+        if not rate or float(rate) <= 0:
+            raise RuntimeError("DASH փոխարժեքը ստանալ չհաջողվեց։")
+
         cents = int(round(total * 100))
-        dash_amount = Decimal(to_dash(cents, rate))
+        dash_amount = Decimal(str(to_dash(cents, rate)))
 
         payment_id = f"order-{order_id}"
         await save_payment(order_id, payment_id, DASH_ADDRESS, float(dash_amount))
@@ -421,7 +426,7 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
                 f"📍 {data['district']}\n"
                 f"📸 Նկարներ՝ {len(items)}\n"
                 f"💵 Ընդհանուր՝ {total:.2f} USD\n"
-                f"📈 Փոխարժեք՝ 1 DASH = ${rate:.2f}\n"
+                f"📈 Փոխարժեք՝ 1 DASH = ${float(rate):.2f}\n"
                 f"💎 Վճարել՝ {dash_amount:.8f} DASH\n\n"
                 f"📬 Հասցե՝\n`{DASH_ADDRESS}`\n\n"
                 "Վճարելուց հետո սեղմեք «Ուղարկել txid»՝ ավտոմատ ստուգման համար։"
@@ -449,8 +454,11 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
     except Exception as error:
         logger.exception("PAYMENT ERROR")
         if order_id:
-            await cancel_order(order_id, call.from_user.id)
-        await call.message.answer(
+            try:
+                await cancel_order(order_id, call.from_user.id)
+            except Exception:
+                logger.exception("CANCEL ORDER ERROR")
+        await status_msg.edit_text(
             "⚠️ DASH վճարման հարցումը չստացվեց։\n\n"
             f"Պատճառը՝ {str(error)[:250]}"
         )
@@ -538,21 +546,7 @@ async def handle_txid(message: Message, state: FSMContext):
 
 @dp.callback_query(F.data.startswith("copy:"))
 async def copy_address(call: CallbackQuery):
-    try:
-        order_id = int(call.data.split(":")[1])
-    except ValueError:
-        await call.answer("Սխալ պատվեր։")
-        return
-
-    async with aiosqlite.connect(DATABASE) as db:
-        async with db.execute(
-            "SELECT address FROM payments WHERE order_id=?",
-            (order_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-
-    addr = row[0] if row and row[0] else DASH_ADDRESS
-    await call.message.answer(f"📋 DASH հասցեն՝\n`{addr}`", parse_mode="Markdown")
+    await call.message.answer(f"📋 DASH հասցեն՝\n`{DASH_ADDRESS}`", parse_mode="Markdown")
     await call.answer("Հասցեն ուղարկվեց։")
 
 
@@ -613,7 +607,7 @@ async def deposit_amount_step(message: Message, state: FSMContext):
 
     rate = await dash_usd()
     cents = int(round(usd * 100))
-    dash_amount = Decimal(to_dash(cents, rate))
+    dash_amount = Decimal(str(to_dash(cents, rate)))
 
     await state.update_data(
         deposit_usd=float(usd),
@@ -629,7 +623,7 @@ async def deposit_amount_step(message: Message, state: FSMContext):
         caption=(
             "➕ ՀԱՇՎԵԿՇՌԻ ԼԻՑՔԱՎՈՐՈՒՄ (DASH)\n\n"
             f"💵 Գումար՝ {usd:.2f} USD\n"
-            f"📈 Փոխարժեք՝ 1 DASH = ${rate:.2f}\n"
+            f"📈 Փոխարժեք՝ 1 DASH = ${float(rate):.2f}\n"
             f"💎 Ուղարկել՝ {dash_amount:.8f} DASH\n\n"
             f"📬 Հասցե՝\n`{DASH_ADDRESS}`\n\n"
             "Փոխանցումից հետո ուղարկեք `txid`-ն (64 նիշ)՝ հաշվեկշիռը ավտոմատ լիցքավորելու համար։"
@@ -683,30 +677,9 @@ async def deposit_txid_step(message: Message, state: FSMContext):
 
 @dp.callback_query(F.data == "my_orders")
 async def my_orders(call: CallbackQuery):
-    async with aiosqlite.connect(DATABASE) as db:
-        async with db.execute(
-            """
-            SELECT id, city, district, total, status
-            FROM orders
-            WHERE user_id=?
-            ORDER BY id DESC
-            LIMIT 20
-            """,
-            (call.from_user.id,),
-        ) as cursor:
-            rows = await cursor.fetchall()
-
-    if not rows:
-        await call.message.answer("Պատվերներ դեռ չկան։")
-    else:
-        for row in rows:
-            await call.message.answer(
-                f"🧾 Պատվեր №{row[0]}\n"
-                f"🏙 {row[1]}\n"
-                f"📍 {row[2]}\n"
-                f"💵 {row[3]:.2f}$\n"
-                f"Կարգավիճակ՝ {row[4]}"
-            )
+    await call.message.answer(
+        "Պատվերների պատմությունը ժամանակավորապես հասանելի չէ PostgreSQL-ով (ավելացրեք `get_user_orders`-ը `database.py`-ում)։"
+    )
     await call.answer()
 
 
@@ -875,25 +848,7 @@ async def upload_weight_select(call: CallbackQuery, state: FSMContext):
     await call.message.answer(
         f"⚖️ Քաշ՝ {weight}\n"
         "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\n"
-        "Օրինակ՝ 10.50$"
-    )
-    await call.answer()
-
-
-@dp.callback_query(Shop.upload_weight, F.data.startswith("uploadweight:"))
-async def upload_weight_select(call: CallbackQuery, state: FSMContext):
-    if not await admin_check(call):
-        return
-    weight = call.data.split(":", 1)[1]
-    if weight not in ("0.5G", "1G"):
-        await call.answer("Սխալ քաշ։")
-        return
-    await state.update_data(weight=weight)
-    await state.set_state(Shop.upload_price)
-    await call.message.answer(
-        f"⚖️ Քաշ՝ {weight}\n"
-        "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\n"
-        "Օրինակ՝ 10.50$"
+        "Օրինակ՝ 10.50"
     )
     await call.answer()
 
@@ -1018,30 +973,9 @@ async def report_month(call: CallbackQuery):
 async def admin_orders_view(call: CallbackQuery):
     if not await admin_check(call):
         return
-    async with aiosqlite.connect(DATABASE) as db:
-        async with db.execute(
-            """
-            SELECT id, user_id, city, district, total, status, created_at
-            FROM orders
-            ORDER BY id DESC
-            LIMIT 30
-            """
-        ) as cursor:
-            rows = await cursor.fetchall()
-
-    if not rows:
-        await call.message.answer("Պատվերներ չկան։")
-    else:
-        for row in rows:
-            await call.message.answer(
-                f"🧾 №{row[0]}\n"
-                f"Հաճախորդ՝ {row[1]}\n"
-                f"Քաղաք՝ {row[2]}\n"
-                f"Համայնք՝ {row[3]}\n"
-                f"Գումար՝ {row[4]:.2f}$\n"
-                f"Կարգավիճակ՝ {row[5]}\n"
-                f"Ամսաթիվ՝ {row[6]}"
-            )
+    await call.message.answer(
+        "Պատվերների ցուցակը ժամանակավորապես հասանելի չէ PostgreSQL-ով (ավելացրեք `get_admin_orders`-ը `database.py`-ում)։"
+    )
     await call.answer()
 
 
