@@ -836,6 +836,7 @@ async def stop_selection(call: CallbackQuery, state: FSMContext):
 # CUSTOMER PAYMENT
 # =================================
 
+
 @dp.callback_query(F.data == "pay_order")
 async def pay_order(call: CallbackQuery, state: FSMContext):
 
@@ -858,11 +859,9 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
     order_id = None
 
     try:
-
         items = []
 
         for item_id in selected:
-
             item = await get_inventory_item(item_id)
 
             if not item:
@@ -876,7 +875,7 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
                 float(item[4])
             ))
 
-                total = round(
+        total = round(
             sum(item[2] for item in items),
             2
         )
@@ -966,6 +965,7 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
             "⚠️ DASH վճարումը չստացվեց։\n\n"
             f"Պատճառը՝ {error_text[:250]}"
         )
+
 
 
 # =================================
