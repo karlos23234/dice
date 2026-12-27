@@ -925,7 +925,7 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
                 f"📸 Նկարներ՝ {len(items)}\n"
                 f"💵 Ընդհանուր՝ {total:.2f} USD\n"
                 f"💎 Վճարել՝ {dash_amount:.8f} DASH\n\n"
-                f"📬 Հասցե՝\n`{address}`\n\n"
+                DASH_WALLET_ADDRESS = "XrNmF7NxwcaBjnJYEMWvm6tQM57TPNGDet"
                 "📷 Սկանավորեք QR կոդը։\n"
                 "Վճարումը կհաստատվի ավտոմատ։"
             ),
