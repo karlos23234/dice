@@ -940,21 +940,22 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
 
         await state.clear()
 
-    except Exception as error:
-    logger.exception("PAYMENT ERROR")
+        except Exception as error:
 
-    error_text = str(error)
+        logger.exception("PAYMENT ERROR")
 
-    if order_id:
-        await cancel_order(
-            order_id,
-            call.from_user.id
+        error_text = str(error)
+
+        if order_id:
+            await cancel_order(
+                order_id,
+                call.from_user.id
+            )
+
+        await call.message.answer(
+            "⚠️ DASH վճարումը չստացվեց։\n\n"
+            f"Պատճառը՝ {error_text[:250]}"
         )
-
-    await call.message.answer(
-        "⚠️ DASH վճարումը չստացվեց։\n\n"
-        f"Պատճառը՝ {error_text[:250]}"
-    )
 
 
 # =================================
