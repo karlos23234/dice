@@ -1326,8 +1326,7 @@ async def upload_district_select(
 # =================================
 
 @dp.callback_query(
-    Shop.upload_weight,
-    F.data.startswith("weight:")
+    F.data.startswith("district:")
 )
 async def upload_weight_select(
     call: CallbackQuery,
