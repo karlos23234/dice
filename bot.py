@@ -86,7 +86,7 @@ CITIES = {
 # FSM
 # =================================
 
-    class Shop(StatesGroup):
+class Shop(StatesGroup):
     city = State()
     district = State()
     selecting = State()
