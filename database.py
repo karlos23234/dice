@@ -4,88 +4,97 @@ from datetime import datetime, timedelta, timezone
 
 from config import DATABASE
 
+
 async def init_db():
     async with aiosqlite.connect(DATABASE) as db:
+
         await db.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            user_id INTEGER PRIMARY KEY,
-            balance REAL DEFAULT 0
-        )
+            CREATE TABLE IF NOT EXISTS users (
+                user_id INTEGER PRIMARY KEY,
+                balance REAL DEFAULT 0
+            )
         """)
 
         await db.execute("""
-        CREATE TABLE IF NOT EXISTS inventory (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            file_id TEXT NOT NULL,
-            city TEXT NOT NULL,
-            district TEXT NOT NULL,
-            price REAL NOT NULL,
-            status TEXT DEFAULT 'available',
-            created_at TEXT NOT NULL
-        )
+            CREATE TABLE IF NOT EXISTS inventory (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                file_id TEXT NOT NULL,
+                city TEXT NOT NULL,
+                district TEXT NOT NULL,
+                price REAL NOT NULL,
+                status TEXT DEFAULT 'available',
+                created_at TEXT NOT NULL
+            )
         """)
 
         await db.execute("""
-        CREATE TABLE IF NOT EXISTS orders (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            city TEXT NOT NULL,
-            district TEXT NOT NULL,
-            total REAL NOT NULL,
-            payment_id TEXT,
-            pay_amount REAL DEFAULT 0,
-            status TEXT DEFAULT 'pending',
-            txid TEXT,
-            created_at TEXT NOT NULL,
-            paid_at TEXT
-        )
+            CREATE TABLE IF NOT EXISTS orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                city TEXT NOT NULL,
+                district TEXT NOT NULL,
+                total REAL NOT NULL,
+                payment_id TEXT,
+                pay_amount REAL DEFAULT 0,
+                status TEXT DEFAULT 'pending',
+                txid TEXT,
+                created_at TEXT NOT NULL,
+                paid_at TEXT
+            )
         """)
 
         await db.execute("""
-        CREATE TABLE IF NOT EXISTS order_items (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            order_id INTEGER NOT NULL,
-            product_id INTEGER NOT NULL,
-            price REAL NOT NULL,
-            file_id TEXT NOT NULL,
-            FOREIGN KEY(order_id) REFERENCES orders(id)
-        )
+            CREATE TABLE IF NOT EXISTS order_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_id INTEGER NOT NULL,
+                product_id INTEGER NOT NULL,
+                price REAL NOT NULL,
+                file_id TEXT NOT NULL,
+                FOREIGN KEY(order_id) REFERENCES orders(id)
+            )
         """)
 
         await db.execute("""
-        CREATE TABLE IF NOT EXISTS payments (
-            payment_id TEXT PRIMARY KEY,
-            order_id INTEGER,
-            address TEXT,
-            amount REAL,
-            status TEXT DEFAULT 'waiting'
-        )
+            CREATE TABLE IF NOT EXISTS payments (
+                payment_id TEXT PRIMARY KEY,
+                order_id INTEGER,
+                address TEXT,
+                amount REAL,
+                status TEXT DEFAULT 'waiting'
+            )
         """)
 
         await db.execute("""
-        CREATE TABLE IF NOT EXISTS topups (
-            payment_id TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL,
-            amount REAL NOT NULL,
-            status TEXT DEFAULT 'waiting'
-        )
+            CREATE TABLE IF NOT EXISTS topups (
+                payment_id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                amount REAL NOT NULL,
+                status TEXT DEFAULT 'waiting'
+            )
         """)
 
         await db.execute("""
-        CREATE TABLE IF NOT EXISTS sales (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            order_id INTEGER UNIQUE,
-            user_id INTEGER,
-            city TEXT,
-            district TEXT,
-            amount REAL,
-            created_at TEXT
-        )
+            CREATE TABLE IF NOT EXISTS sales (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_id INTEGER UNIQUE,
+                user_id INTEGER,
+                city TEXT,
+                district TEXT,
+                amount REAL,
+                created_at TEXT
+            )
         """)
 
         await db.execute("""
-        CREATE INDEX IF NOT EXISTS idx_inventory_location
-        ON inventory(city, district, status)
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
+
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_inventory_location
+            ON inventory(city, district, status)
         """)
 
         await db.commit()
@@ -317,21 +326,22 @@ async def sales_report(days):
         datetime.now(timezone.utc) - timedelta(days=days)
     ).isoformat()
 
-  async with aiosqlite.connect(DATABASE) as db:
-    async with db.execute("""
-        SELECT COUNT(*), COALESCE(SUM(amount), 0)
-        FROM sales WHERE created_at >= ?
-    """, (since,)) as cur:
-        return await cur.fetchone()
+    async with aiosqlite.connect(DATABASE) as db:
+        async with db.execute("""
+            SELECT COUNT(*), COALESCE(SUM(amount), 0)
+            FROM sales
+            WHERE created_at >= ?
+        """, (since,)) as cur:
+            return await cur.fetchone()
 
 
 async def inventory_report():
     async with aiosqlite.connect(DATABASE) as db:
         async with db.execute("""
             SELECT city, district,
-            COUNT(*),
-            SUM(CASE WHEN status='sold' THEN 1 ELSE 0 END),
-            SUM(CASE WHEN status='available' THEN 1 ELSE 0 END)
+                COUNT(*),
+                SUM(CASE WHEN status='sold' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN status='available' THEN 1 ELSE 0 END)
             FROM inventory
             GROUP BY city, district
             ORDER BY city, district
@@ -348,77 +358,20 @@ async def get_admin_pin(default_pin):
             )
         """)
 
-        async with db.execute(
-            "SELECT value FROM settings WHERE key='admin_pin'"
-        ) as cur:
-            row = await cur.fetchone()
+        await db.execute("""
+            INSERT OR IGNORE INTO settings(key, value)
+            VALUES('admin_pin', ?)
+        """, (str(default_pin),))
 
-        if row:
-            return row[0]
-
-        await db.execute(
-            "INSERT INTO settings(key, value) VALUES('admin_pin', ?)",
-            (str(default_pin),)
-        )
         await db.commit()
 
-        return str(default_pin)
-
-
-async def set_admin_pin(new_pin):
-    async with aiosqlite.connect(DATABASE) as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            )
-
-            async with aiosqlite.connect(DATABASE) as db:
-    async with db.execute("""
-        SELECT COUNT(*), COALESCE(SUM(amount), 0)
-        FROM sales WHERE created_at >= ?
-    """, (since,)) as cur:
-        return await cur.fetchone()
-
-
-async def inventory_report():
-    async with aiosqlite.connect(DATABASE) as db:
         async with db.execute("""
-            SELECT city, district,
-            COUNT(*),
-            SUM(CASE WHEN status='sold' THEN 1 ELSE 0 END),
-            SUM(CASE WHEN status='available' THEN 1 ELSE 0 END)
-            FROM inventory
-            GROUP BY city, district
-            ORDER BY city, district
+            SELECT value FROM settings
+            WHERE key='admin_pin'
         """) as cur:
-            return await cur.fetchall()
-
-
-async def get_admin_pin(default_pin):
-    async with aiosqlite.connect(DATABASE) as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            )
-        """)
-
-        async with db.execute(
-            "SELECT value FROM settings WHERE key='admin_pin'"
-        ) as cur:
             row = await cur.fetchone()
 
-        if row:
-            return row[0]
-
-        await db.execute(
-            "INSERT INTO settings(key, value) VALUES('admin_pin', ?)",
-            (str(default_pin),)
-        )
-        await db.commit()
-
-        return str(default_pin)
+        return row[0] if row else str(default_pin)
 
 
 async def set_admin_pin(new_pin):
@@ -427,8 +380,6 @@ async def set_admin_pin(new_pin):
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
-            )
-        """)
             )
         """)
 
@@ -438,4 +389,3 @@ async def set_admin_pin(new_pin):
         """, (str(new_pin),))
 
         await db.commit()
-
