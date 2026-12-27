@@ -86,27 +86,6 @@ CITIES = {
 # FSM
 # =================================
 
-
-class Shop(StatesGroup):
-    city = State()
-    district = State()
-    selecting = State()
-
-    waiting_txid = State()
-    deposit_amount = State()
-    deposit_txid = State()
-
-    admin_pin = State()
-    admin_edit_price_id = State()
-    admin_edit_price_val = State()
-
-    upload_city = State()
-    upload_district = State()
-    upload_weight = State()
-    upload_price = State()
-    upload_photos = State()
-
-
     class Shop(StatesGroup):
     city = State()
     district = State()
