@@ -22,7 +22,6 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup
 )
-)
 
 from config import (
     BOT_TOKEN, ADMIN_ID, ADMIN_PIN,
