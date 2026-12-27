@@ -68,13 +68,21 @@ def keyboard(items):
         ]
     )
 
+
 def main_menu():
-    return keyboard([
+    buttons = [
         ("🛍 Նոր պատվեր", "new_order"),
         ("💰 Իմ հաշվեկշիռը", "balance"),
         ("🧾 Իմ պատվերները", "my_orders"),
         ("💎 DASH հաշվեկշռի համալրում", "topup"),
         ("❌ Չեղարկել պատվերը", "cancel_order")
+    ]
+
+    if ADMIN_ID:
+        buttons.append(("🔐 Ադմինի մուտք", "admin_login"))
+
+    return keyboard(buttons)
+
     ])
 
 def admin_menu():
@@ -283,36 +291,41 @@ async def city_select(call: CallbackQuery, state: FSMContext):
     await state.set_state(Shop.product)
     await call.answer()
 
-@dp.callback_query(Shop.product, F.data.startswith("product:"))
-async def product_select(call: CallbackQuery, state: FSMContext):
+
+@dp.callback_query(F.data == "admin_products")
+async def show_admin_products(call: CallbackQuery):
+    if not await admin_check(call):
+        return
+
     try:
-        product_id = int(call.data.split(":")[1])
-    except ValueError:
-        await call.answer("Սխալ ապրանք։")
-        return
+        rows = await products()
 
-    row = next((p for p in await products() if p[0] == product_id), None)
+        if not rows:
+            await call.message.answer(
+                "📦 Ապրանքների ցանկը դատարկ է։\n"
+                "Օգտագործեք «Ապրանք ավելացնել» կոճակը։"
+            )
+        else:
+            text = "📦 ԱՊՐԱՆՔՆԵՐԻ ՑԱՆԿԸ\n\n"
 
-    if not row:
-        await call.answer("Ապրանքը հասանելի չէ։")
-        return
+            for p in rows:
+                text += (
+                    f"🆔 ID՝ {p[0]}\n"
+                    f"🍋 Անուն՝ {p[1]}\n"
+                    f"📦 Չափ՝ {p[2]}\n"
+                    f"💵 Գին՝ {float(p[3]):.2f} USD\n\n"
+                )
 
-    await state.update_data(
-        product_id=row[0],
-        product=row[1],
-        size=row[2],
-        price=float(row[3])
-    )
+            await call.message.answer(text)
 
-    if row[4]:
-        await call.message.answer_photo(
-            row[4],
-            caption=f"🍋 {row[1]}\n📦 {row[2]}\n💵 {row[3]} USD"
-        )
-    else:
+    except Exception as error:
+        print("ADMIN PRODUCTS ERROR:", repr(error))
         await call.message.answer(
-            f"🍋 {row[1]}\n📦 {row[2]}\n💵 {row[3]} USD"
+            "⚠️ Ապրանքները բեռնել չհաջողվեց։"
         )
+
+    await call.answer()
+
 
     await call.message.answer(
         "📍 Ընտրեք շրջանը։",
