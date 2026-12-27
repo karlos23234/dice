@@ -36,6 +36,14 @@ from config import (
     DATABASE
 )
 
+# DASH WALLET ADDRESSES
+DASH_ADDRESSES = [
+    "XrNmF7NxwcaBjnJYEMWvm6tQM57TPNGDet",
+    "Xm1xNLeyPBSuGa2XSQrVXtnLKHSNp3JA4j",
+    "Xn31Jh4xwvysvqqHuNzpUmbhYsy6tvprHR",
+    "Xv4CWhucsQ5fUfsiXrScqxmVmzETqWNjob"
+]
+
 from database import (
     init_db,
     add_user,
@@ -904,38 +912,28 @@ async def pay_order(call: CallbackQuery, state: FSMContext):
             dash_amount
         )
 
-        qr = qr_photo(address, dash_amount)
+       # Ընտրում ենք DASH հասցեն ըստ պատվերի ID-ի
+address = DASH_ADDRESSES[(order_id - 1) % len(DASH_ADDRESSES)]
 
-        if isinstance(qr, bytes):
-            photo = BufferedInputFile(
-                qr,
-                filename="dash_qr.png"
-            )
-        else:
-            photo = BufferedInputFile(
-                qr.getvalue(),
-                filename="dash_qr.png"
-            )
-
-        await call.message.answer_photo(
-            photo=photo,
-            caption=(
-                "💎 DASH ՎՃԱՐՈՒՄ\n\n"
-                f"🧾 Պատվեր №{order_id}\n"
-                f"📍 {data['district']}\n"
-                f"📸 Նկարներ՝ {len(items)}\n"
-                f"💵 Ընդհանուր՝ {total:.2f} USD\n"
-                f"💎 Վճարել՝ {dash_amount:.8f} DASH\n\n"
-                f"📬 Հասցե՝\n`{address}`\n\n"
-                "📷 Սկանավորեք QR կոդը։\n"
-                "Վճարումը կհաստատվի ավտոմատ։"
-            ),
-            parse_mode="Markdown",
-            reply_markup=keyboard([
-                ("📋 Պատճենել հասցեն", f"copy:{order_id}"),
-                ("❌ Չեղարկել պատվերը", f"cancel:{order_id}")
-            ])
-        )
+await call.message.answer_photo(
+    photo=photo,
+    caption=(
+        "💎 DASH ՎՃԱՐՈՒՄ\n\n"
+        f"🧾 Պատվեր №{order_id}\n"
+        f"📍 {data['district']}\n"
+        f"📸 Նկարներ՝ {len(items)}\n"
+        f"💵 Ընդհանուր՝ {total:.2f} USD\n"
+        f"💎 Վճարել՝ {dash_amount:.8f} DASH\n\n"
+        f"📬 Հասցե՝\n`{address}`\n\n"
+        "📷 Սկանավորեք QR կոդը։\n"
+        "Վճարումը կհաստատվի ավտոմատ։"
+    ),
+    parse_mode="Markdown",
+    reply_markup=keyboard([
+        ("📋 Պատճենել հասցեն", f"copy:{order_id}"),
+        ("❌ Չեղարկել պատվերը", f"cancel:{order_id}")
+    ])
+)
 
         await notify_admin(
             (
@@ -1677,7 +1675,7 @@ async def main():
 
     runner = await start_server()
 
-    logger.info("🍋 DAGONTMBOT STARTED")
+    logger.info("🍋 LIMONSHOP STARTED")
 
     try:
         await bot.delete_webhook(drop_pending_updates=True)
