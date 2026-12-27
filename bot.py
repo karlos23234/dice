@@ -69,21 +69,18 @@ def keyboard(items):
     )
 
 
+
 def main_menu():
     buttons = [
         ("🛍 Նոր պատվեր", "new_order"),
         ("💰 Իմ հաշվեկշիռը", "balance"),
         ("🧾 Իմ պատվերները", "my_orders"),
         ("💎 DASH հաշվեկշռի համալրում", "topup"),
-        ("❌ Չեղարկել պատվերը", "cancel_order")
+        ("❌ Չեղարկել պատվերը", "cancel_order"),
+        ("🔐 Ադմինի մուտք", "admin_login")
     ]
-
-    if ADMIN_ID:
-        buttons.append(("🔐 Ադմինի մուտք", "admin_login"))
-
     return keyboard(buttons)
 
-    ])
 
 def admin_menu():
     return keyboard([
@@ -93,8 +90,9 @@ def admin_menu():
         ("📸 Նկարի փոփոխում", "admin_photos"),
         ("➕ Ապրանք ավելացնել", "admin_add"),
         ("🗑 Ապրանք հեռացնել", "admin_delete"),
-        ("💰 Հաճախորդի հաշվեկշիռ", "admin_balance"),
-        ("🔐 Ադմինի մուտք", "admin_login")
+        ("💰 Հաճախորդի հաշվեկշիռ", "admin_balance")
+    ])
+
     ])
 def qr_photo(address, amount):
     payload = f"dash:{address}?amount={amount}"
