@@ -1680,13 +1680,11 @@ async def main():
     logger.info("🍋 LIMONSHOP STARTED")
 
     try:
-
+        await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot)
 
     finally:
-
         await runner.cleanup()
-
         await bot.session.close()
 
 
