@@ -1194,10 +1194,10 @@ async def admin_pin(message: Message, state: FSMContext):
 
     await state.clear()
 
-   await message.answer(
-    "👑 ԱԴՄԻՆԻ ՎԱՀԱՆԱԿ V2",
-    reply_markup=admin_menu()
-)
+    await message.answer(
+        "👑 ԱԴՄԻՆԻ ՎԱՀԱՆԱԿ V2",
+        reply_markup=admin_menu()
+    )
 
 
 # =================================
