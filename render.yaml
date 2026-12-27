@@ -1,21 +1,21 @@
-
 services:
   - type: worker
-    name: dash-shop-bot
+    name: dash-shop
     runtime: python
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
     startCommand: python bot.py
+
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
       - key: BOT_TOKEN
         sync: false
       - key: ADMIN_PASSWORD
-        value: "2222"
+        sync: false
       - key: ADMIN_IDS
-        value: ""
+        sync: false
       - key: DASH_ADDRESS
-        value: XdUiuujqEJQ6UkaPTvkkd53mcmVA7FdzAc
-      - key: DB_PATH
-        value: /var/data/shop.db
+        sync: false
       - key: DASH_RPC_URL
         sync: false
       - key: DASH_RPC_USER
@@ -24,7 +24,10 @@ services:
         sync: false
       - key: DASH_CONFIRMATIONS
         value: "6"
+      - key: DB_PATH
+        value: /var/data/shop.db
+
     disk:
-      name: shop-data
+      name: dash-shop-data
       mountPath: /var/data
       sizeGB: 1
