@@ -38,8 +38,6 @@ from config import (
 
 from database import (
     init_db,
-    get_admin_pin,
-    set_admin_pin,
     add_user,
     balance,
     add_inventory,
@@ -90,19 +88,19 @@ CITIES = {
 # =================================
 # FSM
 # =================================
+
 class Shop(StatesGroup):
     city = State()
     district = State()
     selecting = State()
 
     admin_pin = State()
-    change_admin_pin = State()
 
     upload_city = State()
     upload_district = State()
-    upload_weight = State()
     upload_price = State()
     upload_photos = State()
+
 # =================================
 # KEYBOARDS
 # =================================
@@ -144,16 +142,15 @@ def main_menu():
 
 
 def admin_menu():
+
     return keyboard([
         ("📸 Ավելացնել նկարներ", "upload"),
         ("📦 Ապրանքների մնացորդ", "stock"),
         ("📊 Այսօրվա հաշվետվություն", "report_today"),
         ("📅 30 օրվա հաշվետվություն", "report_month"),
         ("🛍 Վաճառքների պատմություն", "admin_orders"),
-        ("🔑 Փոխել PIN-ը", "change_pin"),
         ("⬅️ Գլխավոր մենյու", "home")
     ])
-
 
 
 def is_admin(user_id):
@@ -1178,23 +1175,30 @@ async def admin_login(
 # =================================
 
 @dp.message(Shop.admin_pin)
-async def admin_pin(message: Message, state: FSMContext):
+async def admin_pin(
+    message: Message,
+    state: FSMContext
+):
 
     if not is_admin(message.from_user.id):
+
         await state.clear()
         return
 
-    correct_pin = await get_admin_pin(ADMIN_PIN)
+    if message.text != ADMIN_PIN:
 
-    if message.text != correct_pin:
         await state.clear()
-        await message.answer("❌ Սխալ PIN։")
+
+        await message.answer(
+            "❌ Սխալ PIN։"
+        )
+
         return
 
     await state.clear()
 
     await message.answer(
-        "👑 ԱԴՄԻՆԻ ՎԱՀԱՆԱԿ V2",
+        "👑 ԱԴՄԻՆԻ ՎԱՀԱՆԱԿ",
         reply_markup=admin_menu()
     )
 
@@ -1289,10 +1293,6 @@ async def upload_district_select(
     state: FSMContext
 ):
 
-    print("UPLOAD DISTRICT HANDLER WORKING!")
-    print("CALLBACK:", call.data)
-    print("STATE:", await state.get_state())
-
     if not await admin_check(call):
         return
 
@@ -1300,8 +1300,15 @@ async def upload_district_select(
 
     data = await state.get_data()
 
-    if district not in CITIES.get(data.get("city"), []):
-        await call.answer("Սխալ համայնք։", show_alert=True)
+    if district not in CITIES.get(
+        data.get("city"),
+        []
+    ):
+
+        await call.answer(
+            "Սխալ համայնք։"
+        )
+
         return
 
     await state.update_data(
@@ -1309,53 +1316,16 @@ async def upload_district_select(
         upload_ids=[]
     )
 
-    await state.set_state(Shop.upload_weight)
+    await state.set_state(
+        Shop.upload_price
+    )
 
     await call.message.answer(
-        "⚖️ Ընտրեք նկարի քաշը։",
-        reply_markup=keyboard([
-            ("0.5 կգ", "weight:0.5"),
-            ("1 կգ", "weight:1")
-        ])
+        "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։\n"
+        "Օրինակ՝ 0.50"
     )
 
     await call.answer()
-
-# =================================
-# UPLOAD WEIGHT
-# =================================
-
-@dp.callback_query(
-    F.data.startswith("district:")
-)
-async def upload_weight_select(
-    call: CallbackQuery,
-    state: FSMContext
-):
-
-    if not await admin_check(call):
-        return
-
-    try:
-        weight = float(call.data.split(":")[1])
-    except ValueError:
-        await call.answer("Սխալ քաշ։")
-        return
-
-    if weight not in (0.5, 1.0):
-        await call.answer("Սխալ քաշ։")
-        return
-
-    await state.update_data(weight=weight)
-
-    await state.set_state(Shop.upload_price)
-
-    await call.message.answer(
-        "💵 Մուտքագրեք մեկ նկարի գինը USD-ով։"
-    )
-
-    await call.answer()
-
 
 
 # =================================
@@ -1611,42 +1581,6 @@ async def report_month(call: CallbackQuery):
     )
 
     await call.answer()
-
-# =================================
-# CHANGE ADMIN PIN
-# =================================
-
-@dp.callback_query(F.data == "change_pin")
-async def change_pin(call: CallbackQuery, state: FSMContext):
-    if not await admin_check(call):
-        return
-
-    await state.clear()
-    await state.set_state(Shop.change_admin_pin)
-
-    await call.message.answer("🔑 Մուտքագրեք նոր PIN-ը։")
-    await call.answer()
-
-
-@dp.message(Shop.change_admin_pin)
-async def save_new_admin_pin(message: Message, state: FSMContext):
-    if not is_admin(message.from_user.id):
-        await state.clear()
-        return
-
-    new_pin = (message.text or "").strip()
-
-    if not new_pin.isdigit() or not 4 <= len(new_pin) <= 12:
-        await message.answer("❌ PIN-ը պետք է լինի 4-12 թվանշան։")
-        return
-
-    await set_admin_pin(new_pin)
-    await state.clear()
-
-    await message.answer(
-        "✅ PIN-ը հաջողությամբ փոխվեց։",
-        reply_markup=admin_menu()
-    )
 
 
 # =================================
