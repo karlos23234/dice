@@ -1,4 +1,3 @@
-
 import os
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
@@ -9,7 +8,9 @@ NOWPAYMENTS_API_KEY = os.environ["NOWPAYMENTS_API_KEY"]
 NOWPAYMENTS_IPN_SECRET = os.environ["NOWPAYMENTS_IPN_SECRET"]
 
 BASE_URL = os.environ["BASE_URL"].rstrip("/")
-DATABASE = os.getenv("DATABASE", "/var/data/shop.db")
+
+DATABASE = "shop_new.db"
+
 
 CITIES = [
     "Երևան",
