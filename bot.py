@@ -179,32 +179,32 @@ async def api_request(method, endpoint, payload=None):
 
             return result
 
-async def create_dash_payment(amount, order_id):
+async def create_dash_payment(amount_usd, order_id, description="LimonShop order"):
 
-    return await api_request(
+    payment = await api_request(
         "POST",
         "/payment",
         {
-            "price_amount": round(float(amount), 2),
+            "price_amount": round(float(amount_usd), 2),
             "price_currency": "usd",
             "pay_currency": "dash",
-            "ipn_callback_url": (
-                BASE_URL.rstrip("/")
-                + "/nowpayments-ipn"
-            ),
+            "ipn_callback_url": BASE_URL.rstrip("/") + "/nowpayments-ipn",
             "order_id": str(order_id),
-            "order_description": (
-                f"LimonShop order {order_id}"
-            ),
+            "order_description": str(description),
             "is_fixed_rate": True,
             "is_fee_paid_by_user": False
         }
     )
 
-def verify_ipn(payload, signature):
+    required = ["payment_id", "pay_address", "pay_amount"]
 
-    if not signature:
-        return False
+    for key in required:
+        if not payment.get(key):
+            raise RuntimeError(
+                f"NOWPayments missing field: {key}. Response: {payment}"
+            )
+
+    return payment
 
     canonical = json.dumps(
         payload,
