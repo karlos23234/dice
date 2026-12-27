@@ -1,487 +1,472 @@
-import asyncio
-import html
-import logging
+
 import os
-from decimal import Decimal, InvalidOperation
+import asyncio
+import io
+import qrcode
 
-from aiohttp import web
-from aiogram import Bot, Dispatcher, F, Router
-from aiogram.filters import Command, CommandStart, StateFilter
+from decimal import Decimal
+from dotenv import load_dotenv
+
+from aiogram import Bot, Dispatcher, F
+from aiogram.filters import CommandStart, Command
+from aiogram.types import (
+    Message, CallbackQuery, InlineKeyboardMarkup,
+    InlineKeyboardButton, BufferedInputFile
+)
+from aiogram.fsm.state import StatesGroup, State
 from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from db import DB, DEFAULT_TOPUP_TEXT
-from rates import dash_usd, to_dash
+import database as db
+from payments import get_dash_price, calculate_dash, check_dash_payment
 
-TOKEN = os.environ["BOT_TOKEN"]
-ADMINS = {int(x) for x in os.environ["ADMIN_IDS"].split(",") if x.strip()}
-db = DB(os.getenv("DB_PATH", "shop.db"))
+load_dotenv()
 
-CITIES = ["Երևան", "Գյումրի", "Վանաձոր", "Վաղարշապատ", "Աբովյան", "Կապան", "Հրազդան",
-          "Արմավիր", "Արտաշատ", "Իջևան", "Աշտարակ", "Գավառ", "Եղեգնաձոր", "Գորիս", "Դիլիջան"]
-SIZES = range(36, 47)
-WIDTHS = ["1E", "2E"]
-STATUS = {"new": "🆕 Նոր", "shipped": "🚚 Ուղարկված", "done": "✅ Հանձնված", "cancelled": "❌ Չեղարկված"}
+TOKEN = os.getenv("BOT_TOKEN")
+PASSWORD = os.getenv("ADMIN_PASSWORD", "2222")
+ADDRESS = os.getenv("DASH_ADDRESS")
+ADMIN_IDS = {
+    int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()
+}
 
-router = Router()
-router.message.filter(F.chat.type == "private")
+if not TOKEN or not ADDRESS:
+    raise RuntimeError("BOT_TOKEN և DASH_ADDRESS պարտադիր են")
 
+bot = Bot(TOKEN)
+dp = Dispatcher()
 
-class Order(StatesGroup):
-    address = State()
-    phone = State()
-    confirm = State()
-
-
-class Topup(StatesGroup):
-    amount = State()
+admin_sessions = set()
+cities = [
+    "Երևան", "Գյումրի", "Վանաձոր", "Աբովյան",
+    "Էջմիածին", "Հրազդան", "Արմավիր", "Արտաշատ",
+    "Կապան", "Գորիս", "Սևան", "Դիլիջան",
+    "Իջևան", "Գավառ", "Աշտարակ", "Եղեգնաձոր"
+]
 
 
-class Admin(StatesGroup):
+class AdminState(StatesGroup):
+    password = State()
     name = State()
-    description = State()
     price = State()
     photo = State()
-    edit = State()
-    topup_text = State()
-    address = State()
+    delete_id = State()
 
 
-# ---------- օգնական ֆունկցիաներ ----------
-def money(cents: int) -> str:
-    return f"{cents / 100:.2f}"
+class OrderState(StatesGroup):
+    city = State()
+    size = State()
 
 
-def parse_usd(text: str | None) -> int | None:
-    try:
-        value = Decimal((text or "").replace(",", ".").strip())
-        if not value.is_finite() or not 0 < value <= 100000:
-            return None
-        return int(value * 100) or None
-    except (InvalidOperation, ValueError):
-        return None
+def kb(rows):
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def kb(*rows):
-    """kb([(տեքստ, data), ...], ...)"""
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=t, callback_data=d) for t, d in row] for row in rows])
+def is_admin(user_id):
+    return user_id in ADMIN_IDS or user_id in admin_sessions
 
 
-def grid(items, per_row):
-    return [items[i:i + per_row] for i in range(0, len(items), per_row)]
+def qr_image(data):
+    qr = qrcode.QRCode(box_size=8, border=3)
+    qr.add_data(data)
+    qr.make(fit=True)
+    image = qr.make_image(fill_color="black", back_color="white")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
 
 
-MENU = kb([("👟 Կատալոգ", "catalog")],
-          [("💰 Հաշվեկշիռ", "balance"), ("📦 Իմ պատվերները", "orders")])
+@dp.message(CommandStart())
+async def start(message: Message):
+    await db.add_user(message.from_user.id)
+
+    keyboard = kb([
+        [InlineKeyboardButton(
+            text="🍋 Ապրանքներ",
+            callback_data="products"
+        )],
+        [InlineKeyboardButton(
+            text="💰 Իմ հաշվեկշիռը",
+            callback_data="balance"
+        )],
+        [InlineKeyboardButton(
+            text="🧾 Համալրման հայտ",
+            callback_data="refill"
+        )],
+        [InlineKeyboardButton(
+            text="❌ Չեղարկել պատվերը",
+            callback_data="cancel"
+        )],
+        [InlineKeyboardButton(
+            text="👨‍💻 Ադմին մուտք",
+            callback_data="admin_login"
+        )]
+    ])
+
+    await message.answer(
+        "Բարի գալուստ մեր խանութ։ 🍋\nԸնտրեք անհրաժեշտ բաժինը։",
+        reply_markup=keyboard
+    )
 
 
-async def notify_admins(bot: Bot, text: str, markup=None):
-    for admin in ADMINS:
-        try:
-            await bot.send_message(admin, text, reply_markup=markup)
-        except Exception as exc:
-            logging.warning("cannot notify admin %s: %s", admin, exc)
+@dp.callback_query(F.data == "products")
+async def products(call: CallbackQuery):
+    items = await db.get_products()
 
-
-async def notify(bot: Bot, uid: int, text: str):
-    try:
-        await bot.send_message(uid, text)
-    except Exception as exc:
-        logging.warning("cannot notify %s: %s", uid, exc)
-
-
-# ---------- հաճախորդ ----------
-@router.message(CommandStart())
-async def start(m: Message, state: FSMContext):
-    await state.clear()
-    db.ensure_user(m.from_user.id, m.from_user.username)
-    await m.answer("Բարի գալուստ կոշիկի խանութ 👟", reply_markup=MENU)
-
-
-@router.message(Command("cancel"))
-async def cancel_cmd(m: Message, state: FSMContext):
-    await state.clear()
-    await m.answer("Գործողությունը չեղարկվեց։", reply_markup=MENU)
-
-
-@router.callback_query(F.data == "abort")
-async def abort(c: CallbackQuery, state: FSMContext):
-    await state.clear()
-    await c.message.answer("Չեղարկվեց։", reply_markup=MENU)
-    await c.answer()
-
-
-@router.callback_query(F.data == "catalog")
-async def catalog(c: CallbackQuery):
-    items = db.products()
     if not items:
-        await c.message.answer("Կատալոգը դեռ դատարկ է։", reply_markup=MENU)
-    else:
-        await c.message.answer("Ընտրեք մոդելը՝", reply_markup=kb(
-            *[[(f"{p['name']} — ${money(p['price'])}", f"p:{p['id']}")] for p in items]))
-    await c.answer()
+        await call.message.answer("Առայժմ ապրանքներ չկան։")
+        await call.answer()
+        return
+
+    for item in items:
+        keyboard = kb([[
+            InlineKeyboardButton(
+                text="🛒 Պատվիրել",
+                callback_data=f"buy:{item['id']}"
+            )
+        ]])
+
+        caption = (
+            f"🍋 {item['name']}\n"
+            f"💵 Գին՝ ${item['price']:.2f}"
+        )
+
+        if item["photo"]:
+            await call.message.answer_photo(
+                item["photo"],
+                caption=caption,
+                reply_markup=keyboard
+            )
+        else:
+            await call.message.answer(
+                caption,
+                reply_markup=keyboard
+            )
+
+    await call.answer()
 
 
-@router.callback_query(F.data.startswith("p:"))
-async def show_product(c: CallbackQuery):
-    p = db.product(int(c.data.split(":")[1]))
-    if not p:
-        return await c.answer("Ապրանքն այլևս չկա։", show_alert=True)
-    text = f"<b>{html.escape(p['name'])}</b>\n{html.escape(p['description'])}\n\nԳին՝ ${money(p['price'])}\nԸնտրեք չափը՝"
-    markup = kb(*grid([(str(s), f"s:{p['id']}:{s}") for s in SIZES], 4), [("❌ Չեղարկել", "abort")])
-    if p["photo"]:
-        await c.message.answer_photo(p["photo"], caption=text, reply_markup=markup, parse_mode="HTML")
-    else:
-        await c.message.answer(text, reply_markup=markup, parse_mode="HTML")
-    await c.answer()
+@dp.callback_query(F.data.startswith("buy:"))
+async def buy(call: CallbackQuery, state: FSMContext):
+    product_id = int(call.data.split(":")[1])
+    product = await db.get_product(product_id)
+
+    if not product:
+        await call.answer("Ապրանքը չի գտնվել։", show_alert=True)
+        return
+
+    await state.update_data(product_id=product_id)
+
+    rows = [
+        [InlineKeyboardButton(text=city, callback_data=f"city:{city}")]
+        for city in cities
+    ]
+
+    await state.set_state(OrderState.city)
+    await call.message.answer(
+        "🏙 Ընտրեք քաղաքը։",
+        reply_markup=kb(rows)
+    )
+    await call.answer()
 
 
-@router.callback_query(F.data.startswith("s:"))
-async def pick_width(c: CallbackQuery):
-    _, pid, size = c.data.split(":")
-    await c.message.answer("Ընտրեք լայնությունը՝", reply_markup=kb(
-        [(w, f"w:{pid}:{size}:{w}") for w in WIDTHS], [("❌ Չեղարկել", "abort")]))
-    await c.answer()
+@dp.callback_query(OrderState.city, F.data.startswith("city:"))
+async def choose_city(call: CallbackQuery, state: FSMContext):
+    city = call.data.split(":", 1)[1]
+    await state.update_data(city=city)
+    await state.set_state(OrderState.size)
+
+    await call.message.answer(
+        "📦 Ընտրեք չափը։",
+        reply_markup=kb([
+            [InlineKeyboardButton(text="1E", callback_data="size:1E")],
+            [InlineKeyboardButton(text="2E", callback_data="size:2E")]
+        ])
+    )
+    await call.answer()
 
 
-@router.callback_query(F.data.startswith("w:"))
-async def pick_city(c: CallbackQuery):
-    _, pid, size, width = c.data.split(":")
-    buttons = [(name, f"c:{pid}:{size}:{width}:{i}") for i, name in enumerate(CITIES)]
-    await c.message.answer("Առաքման քաղաքը՝", reply_markup=kb(*grid(buttons, 3), [("❌ Չեղարկել", "abort")]))
-    await c.answer()
+@dp.callback_query(OrderState.size, F.data.startswith("size:"))
+async def choose_size(call: CallbackQuery, state: FSMContext):
+    size = call.data.split(":")[1]
+    data = await state.get_data()
+    product = await db.get_product(data["product_id"])
 
-
-@router.callback_query(F.data.startswith("c:"))
-async def ask_address(c: CallbackQuery, state: FSMContext):
-    _, pid, size, width, city = c.data.split(":")
-    p = db.product(int(pid))
-    if not p:
-        return await c.answer("Ապրանքն այլևս չկա։", show_alert=True)
-    await state.set_state(Order.address)
-    await state.set_data(dict(pid=int(pid), size=int(size), width=width,
-                              city=CITIES[int(city)], price=p["price"]))
-    await c.message.answer("Գրեք առաքման հասցեն (փողոց, շենք, բնակարան)։ Չեղարկել՝ /cancel")
-    await c.answer()
-
-
-@router.message(Order.address, F.text)
-async def ask_phone(m: Message, state: FSMContext):
-    await state.update_data(address=m.text.strip()[:200])
-    await state.set_state(Order.phone)
-    await m.answer("Գրեք ձեր հեռախոսահամարը՝")
-
-
-@router.message(Order.phone, F.text)
-async def confirm_order(m: Message, state: FSMContext):
-    await state.update_data(phone=m.text.strip()[:30])
-    d = await state.get_data()
-    p = db.product(d["pid"])
-    if not p:
+    if not product:
+        await call.message.answer("Ապրանքը այլևս հասանելի չէ։")
         await state.clear()
-        return await m.answer("Ապրանքն այլևս չկա։", reply_markup=MENU)
-    await state.set_state(Order.confirm)
-    await m.answer(
-        f"Ստուգեք պատվերը՝\n\n👟 {p['name']}\nՉափ՝ {d['size']} ({d['width']})\n"
-        f"Քաղաք՝ {d['city']}\nՀասցե՝ {d['address']}\nՀեռ․՝ {d['phone']}\nԳին՝ ${money(d['price'])}",
-        reply_markup=kb([("✅ Հաստատել", "confirm"), ("❌ Չեղարկել", "abort")]))
+        await call.answer()
+        return
 
-
-@router.callback_query(Order.confirm, F.data == "confirm")
-async def place_order(c: CallbackQuery, state: FSMContext, bot: Bot):
-    d = await state.get_data()
-    await state.clear()
-    db.ensure_user(c.from_user.id, c.from_user.username)
-    oid, error = db.create_order(c.from_user.id, d["pid"], d["size"], d["width"], d["city"],
-                                 d["address"], d["phone"], d["price"])
-    if error:
-        text = {"funds": "Հաշվեկշիռը բավարար չէ։ Համալրեք այն և նորից պատվիրեք։",
-                "price": "Գինը փոխվել է, պատվիրեք նորից։",
-                "gone": "Ապրանքն այլևս չկա։"}[error]
-        await c.message.answer(text, reply_markup=MENU)
-    else:
-        await c.message.answer(f"✅ Պատվեր №{oid} ընդունված է։", reply_markup=MENU)
-        await notify_admins(
-            bot, f"🆕 Պատվեր №{oid}\nՉափ՝ {d['size']} {d['width']}\n{d['city']}, {d['address']}\n{d['phone']}",
-            kb([("📦 Բացել", f"ao:{oid}")]))
-    await c.answer()
-
-
-@router.callback_query(F.data == "orders")
-async def my_orders(c: CallbackQuery):
-    rows = db.all("SELECT * FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 10", c.from_user.id)
-    if not rows:
-        await c.message.answer("Դեռ պատվերներ չունեք։", reply_markup=MENU)
-    for o in rows:
-        markup = kb([("❌ Չեղարկել", f"oc:{o['id']}")]) if o["status"] == "new" else None
-        await c.message.answer(
-            f"№{o['id']} {o['product_name']}, {o['size']} {o['width']} — ${money(o['price'])}\n{STATUS[o['status']]}",
-            reply_markup=markup)
-    await c.answer()
-
-
-@router.callback_query(F.data.startswith("oc:"))
-async def cancel_order(c: CallbackQuery, bot: Bot):
-    oid = int(c.data.split(":")[1])
-    if not db.set_order_status(oid, "cancelled", {"new"}, user_id=c.from_user.id):
-        return await c.answer("Այս պատվերը հնարավոր չէ չեղարկել։", show_alert=True)
-    await c.message.answer(f"Պատվեր №{oid} չեղարկված է, գումարը վերադարձվեց։", reply_markup=MENU)
-    await notify_admins(bot, f"❌ Հաճախորդը չեղարկեց պատվեր №{oid}")
-    await c.answer()
-
-
-@router.callback_query(F.data == "balance")
-async def balance(c: CallbackQuery):
-    await c.message.answer(f"💰 Հաշվեկշիռ՝ ${money(db.balance(c.from_user.id))}",
-                           reply_markup=kb([("➕ Համալրել", "topup")]))
-    await c.answer()
-
-
-@router.callback_query(F.data == "topup")
-async def topup(c: CallbackQuery, state: FSMContext):
-    await state.set_state(Topup.amount)
-    await c.message.answer("Քանի՞ USD-ով համալրել (օր․՝ 25)։ Չեղարկել՝ /cancel")
-    await c.answer()
-
-
-@router.message(Topup.amount, F.text)
-async def topup_amount(m: Message, state: FSMContext, bot: Bot):
-    cents = parse_usd(m.text)
-    if not cents or cents < 100:
-        return await m.answer("Գրեք թիվ՝ առնվազն 1 USD։")
-    address = db.get("address", os.getenv("DASH_ADDRESS", ""))
-    if not address:
-        return await m.answer("Համալրումը դեռ կարգավորված չէ։")
     try:
-        rate = await dash_usd()
-    except RuntimeError:
-        return await m.answer("Փոխարժեքը հիմա հասանելի չէ, փորձեք մի փոքր ուշ։")
+        price = await get_dash_price()
+    except Exception:
+        await call.message.answer(
+            "DASH փոխարժեքը ստանալ չհաջողվեց։ Փորձեք ավելի ուշ։"
+        )
+        await state.clear()
+        await call.answer()
+        return
+
+    usd = float(product["price"])
+    dash = calculate_dash(usd, price)
+
+    order_id = await db.create_order(
+        call.from_user.id,
+        data["product_id"],
+        data["city"],
+        size,
+        usd,
+        dash
+    )
+
+    qr = qr_image(ADDRESS)
+
+    await call.message.answer_photo(
+        BufferedInputFile(qr, filename="dash_qr.png"),
+        caption=(
+            f"🧾 Պատվեր №{order_id}\n"
+            f"🍋 {product['name']}\n"
+            f"🏙 {data['city']}\n"
+            f"📦 {size}\n"
+            f"💵 ${usd:.2f}\n"
+            f"💎 Վճարել՝ {dash:.8f} DASH\n\n"
+            f"Դրամապանակի հասցեն՝\n"
+            f"`{ADDRESS}`\n\n"
+            "Վճարումը ստուգվում է ավտոմատ։"
+        ),
+        parse_mode="Markdown"
+    )
+
     await state.clear()
-    db.ensure_user(m.from_user.id, m.from_user.username)
-    dash = to_dash(cents, rate)
-    tid = db.create_topup(m.from_user.id, cents, dash, str(rate))
-    text = db.get("topup_text", DEFAULT_TOPUP_TEXT)
-    for key, value in {"id": tid, "usd": money(cents), "dash": dash,
-                       "address": address, "rate": f"{rate:.2f}"}.items():
-        text = text.replace("{%s}" % key, str(value))
-    await m.answer(text, reply_markup=kb([("❌ Չեղարկել հայտը", f"tc:{tid}")]))
-    await notify_admins(bot, f"🧾 Հայտ №{tid}: ${money(cents)} = {dash} DASH\n@{m.from_user.username or m.from_user.id}",
-                        kb([("✅ Հաստատել", f"ta:{tid}"), ("🚫 Մերժել", f"tr:{tid}")]))
+    await call.answer()
 
 
-@router.callback_query(F.data.startswith("tc:"))
-async def cancel_topup(c: CallbackQuery, bot: Bot):
-    tid = int(c.data.split(":")[1])
-    if not db.close_topup(tid, "cancelled", user_id=c.from_user.id):
-        return await c.answer("Հայտն արդեն փակված է։", show_alert=True)
-    await c.message.answer(f"Հայտ №{tid} չեղարկված է։", reply_markup=MENU)
-    await notify_admins(bot, f"❌ Հաճախորդը չեղարկեց հայտ №{tid}")
-    await c.answer()
+@dp.callback_query(F.data == "balance")
+async def balance(call: CallbackQuery):
+    amount = await db.get_balance(call.from_user.id)
+    await call.message.answer(f"💰 Ձեր հաշվեկշիռը՝ ${amount:.2f}")
+    await call.answer()
 
 
-# ---------- ադմին ----------
-admin = Router()
-admin.message.filter(F.chat.type == "private", F.from_user.id.in_(ADMINS))
-admin.callback_query.filter(F.from_user.id.in_(ADMINS))
+@dp.callback_query(F.data == "refill")
+async def refill(call: CallbackQuery):
+    await db.add_refill(
+        call.from_user.id,
+        0,
+        "Հաճախորդը դիմել է հաշվեկշռի համալրման համար"
+    )
 
-PANEL = kb([("➕ Նոր ապրանք", "a:add"), ("✏️ Ապրանքներ", "a:list")],
-           [("📦 Պատվերներ", "a:orders"), ("🧾 Հայտեր", "a:topups")],
-           [("💬 Հայտի տեքստը", "a:text"), ("💎 DASH հասցե", "a:addr")])
-
-
-@admin.message(Command("admin"))
-async def panel(m: Message, state: FSMContext):
-    await state.clear()
-    await m.answer("👨‍💻 Կառավարման վահանակ", reply_markup=PANEL)
-
-
-@admin.callback_query(F.data == "a:add")
-async def add_start(c: CallbackQuery, state: FSMContext):
-    await state.set_state(Admin.name)
-    await c.message.answer("Մոդելի անունը՝ (չեղարկել՝ /cancel)")
-    await c.answer()
+    await call.message.answer(
+        "🧾 Ձեր համալրման հայտը ստեղծվեց։\n"
+        "Ադմինը կտեսնի այն կառավարման բաժնում։"
+    )
+    await call.answer()
 
 
-@admin.message(Admin.name, F.text, ~F.text.startswith("/"))
-async def add_name(m: Message, state: FSMContext):
-    await state.update_data(name=m.text.strip()[:50])
-    await state.set_state(Admin.description)
-    await m.answer("Նկարագրությունը՝")
+@dp.callback_query(F.data == "cancel")
+async def cancel_info(call: CallbackQuery):
+    await call.message.answer(
+        "Չեղարկման համար գրեք /cancel ՊԱՏՎԵՐԻ_ID"
+    )
+    await call.answer()
 
 
-@admin.message(Admin.description, F.text, ~F.text.startswith("/"))
-async def add_description(m: Message, state: FSMContext):
-    await state.update_data(description=m.text.strip()[:600])
-    await state.set_state(Admin.price)
-    await m.answer("Գինը USD-ով՝")
+@dp.message(Command("cancel"))
+async def cancel_order(message: Message):
+    parts = message.text.split()
+
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Օրինակ՝ /cancel 15")
+        return
+
+    success = await db.cancel_order(
+        int(parts[1]), message.from_user.id
+    )
+
+    await message.answer(
+        "❌ Պատվերը չեղարկվեց։" if success
+        else "Պատվերը չի գտնվել կամ այլևս չի կարող չեղարկվել։"
+    )
 
 
-@admin.message(Admin.price, F.text, ~F.text.startswith("/"))
-async def add_price(m: Message, state: FSMContext):
-    cents = parse_usd(m.text)
-    if not cents:
-        return await m.answer("Սխալ գին։")
-    await state.update_data(price=cents)
-    await state.set_state(Admin.photo)
-    await m.answer("Ուղարկեք նկարը (կամ գրեք - առանց նկարի)։")
-
-
-@admin.message(Admin.photo, F.photo | (F.text == "-"))
-async def add_photo(m: Message, state: FSMContext):
-    d = await state.get_data()
-    await state.clear()
-    db.add_product(d["name"], d["description"], d["price"], m.photo[-1].file_id if m.photo else None)
-    await m.answer("✅ Ավելացվեց։", reply_markup=PANEL)
-
-
-@admin.callback_query(F.data == "a:list")
-async def admin_list(c: CallbackQuery):
-    for p in db.products():
-        i = p["id"]
-        await c.message.answer(f"{p['name']} — ${money(p['price'])}\n{'📸 նկար կա' if p['photo'] else 'առանց նկարի'}",
-                               reply_markup=kb(
-            [("Անուն", f"ae:name:{i}"), ("Նկարագրություն", f"ae:description:{i}"), ("Գին", f"ae:price:{i}")],
-            [("📸 Փոխել նկարը", f"ae:photo:{i}"), ("🗑 Նկարը", f"ax:photo:{i}")],
-            [("❌ Հեռացնել ապրանքը", f"ax:item:{i}")]))
-    await c.answer("Ապրանքներ չկան" if not db.products() else None)
-
-
-@admin.callback_query(F.data.startswith("ae:"))
-async def edit_start(c: CallbackQuery, state: FSMContext):
-    _, field, pid = c.data.split(":")
-    await state.set_state(Admin.edit)
-    await state.set_data({"field": field, "pid": int(pid)})
-    await c.message.answer("Ուղարկեք նոր նկարը։" if field == "photo" else "Գրեք նոր արժեքը։")
-    await c.answer()
-
-
-@admin.message(Admin.edit, F.photo | (F.text & ~F.text.startswith("/")))
-async def edit_save(m: Message, state: FSMContext):
-    d = await state.get_data()
-    field = d["field"]
-    if field == "photo":
-        value = m.photo[-1].file_id if m.photo else None
-    elif field == "price":
-        value = parse_usd(m.text)
+@dp.callback_query(F.data == "admin_login")
+async def admin_login(call: CallbackQuery, state: FSMContext):
+    if is_admin(call.from_user.id):
+        await show_admin(call.message)
     else:
-        value = (m.text or "").strip()[:50 if field == "name" else 600] or None
-    if value is None:
-        return await m.answer("Սխալ արժեք, փորձեք նորից։")
-    db.set_field(d["pid"], field, value)
-    await state.clear()
-    await m.answer("✅ Պահպանվեց։", reply_markup=PANEL)
+        await state.set_state(AdminState.password)
+        await call.message.answer("🔐 Մուտքագրեք ադմինի գաղտնաբառը։")
+
+    await call.answer()
 
 
-@admin.callback_query(F.data.startswith("ax:"))
-async def remove(c: CallbackQuery):
-    _, what, pid = c.data.split(":")
-    db.set_field(int(pid), "photo" if what == "photo" else "active", None if what == "photo" else 0)
-    await c.answer("Հեռացվեց։", show_alert=True)
-
-
-def order_view(o):
-    rows = []
-    if o["status"] == "new":
-        rows.append([("🚚 Ուղարկված", f"as:shipped:{o['id']}")])
-    if o["status"] == "shipped":
-        rows.append([("✅ Հանձնված", f"as:done:{o['id']}")])
-    if o["status"] in ("new", "shipped"):
-        rows.append([("❌ Չեղարկել", f"as:cancelled:{o['id']}")])
-    text = (f"№{o['id']} {STATUS[o['status']]}\n{o['product_name']}, {o['size']} {o['width']}, ${money(o['price'])}\n"
-            f"{o['city']}, {o['address']}\n{o['phone']}")
-    return text, kb(*rows)
-
-
-@admin.callback_query(F.data.startswith("ao:"))
-async def open_order(c: CallbackQuery):
-    o = db.one("SELECT * FROM orders WHERE id=?", int(c.data.split(":")[1]))
-    text, markup = order_view(o)
-    await c.message.answer(text, reply_markup=markup)
-    await c.answer()
-
-
-@admin.callback_query(F.data == "a:orders")
-async def admin_orders(c: CallbackQuery):
-    rows = db.all("SELECT * FROM orders WHERE status IN ('new','shipped') ORDER BY id LIMIT 20")
-    for o in rows:
-        text, markup = order_view(o)
-        await c.message.answer(text, reply_markup=markup)
-    await c.answer(None if rows else "Բաց պատվերներ չկան")
-
-
-@admin.callback_query(F.data.startswith("as:"))
-async def change_status(c: CallbackQuery, bot: Bot):
-    _, new, oid = c.data.split(":")
-    allowed = {"shipped": {"new"}, "done": {"shipped"}, "cancelled": {"new", "shipped"}}[new]
-    o = db.set_order_status(int(oid), new, allowed)
-    if not o:
-        return await c.answer("Կարգավիճակն արդեն փոխված է։", show_alert=True)
-    await notify(bot, o["user_id"], f"Պատվեր №{oid}՝ {STATUS[new]}")
-    await c.answer("Պահպանվեց")
-
-
-@admin.callback_query(F.data == "a:topups")
-async def admin_topups(c: CallbackQuery):
-    rows = db.all("SELECT * FROM topups WHERE status='pending' ORDER BY id LIMIT 20")
-    for t in rows:
-        await c.message.answer(f"№{t['id']}՝ ${money(t['usd'])} = {t['dash']} DASH (ID {t['user_id']})",
-                               reply_markup=kb([("✅ Հաստատել", f"ta:{t['id']}"), ("🚫 Մերժել", f"tr:{t['id']}")]))
-    await c.answer(None if rows else "Բաց հայտեր չկան")
-
-
-@admin.callback_query(F.data.startswith(("ta:", "tr:")))
-async def decide_topup(c: CallbackQuery, bot: Bot):
-    action, tid = c.data.split(":")
-    new = "approved" if action == "ta" else "rejected"
-    t = db.close_topup(int(tid), new)
-    if not t:
-        return await c.answer("Հայտն արդեն փակված է։", show_alert=True)
-    await notify(bot, t["user_id"], f"✅ Հաշվեկշիռը համալրվեց ${money(t['usd'])}-ով։" if new == "approved"
-                 else f"🚫 Հայտ №{tid} մերժվեց։")
-    await c.answer("Պահպանվեց")
-
-
-@admin.callback_query(F.data.in_({"a:text", "a:addr"}))
-async def settings_start(c: CallbackQuery, state: FSMContext):
-    if c.data == "a:text":
-        await state.set_state(Admin.topup_text)
-        await c.message.answer("Ուղարկեք նոր տեքստը։ Կարող եք օգտագործել {id} {usd} {dash} {address} {rate}\n\n"
-                               "Ներկա տեքստը՝\n" + db.get("topup_text", DEFAULT_TOPUP_TEXT))
+@dp.message(AdminState.password)
+async def check_password(message: Message, state: FSMContext):
+    if message.text == PASSWORD:
+        admin_sessions.add(message.from_user.id)
+        await state.clear()
+        await show_admin(message)
     else:
-        await state.set_state(Admin.address)
-        await c.message.answer("Ուղարկեք խանութի DASH հասցեն։")
-    await c.answer()
+        await message.answer("❌ Սխալ գաղտնաբառ։")
+        await state.clear()
 
 
-@admin.message(StateFilter(Admin.topup_text, Admin.address), F.text, ~F.text.startswith("/"))
-async def settings_save(m: Message, state: FSMContext):
-    key = "topup_text" if await state.get_state() == Admin.topup_text.state else "address"
-    db.set(key, m.text.strip()[:1500])
+async def show_admin(message: Message):
+    await message.answer(
+        "👨‍💻 ԱԴՄԻՆԻ ՎԱՀԱՆԱԿ",
+        reply_markup=kb([
+            [InlineKeyboardButton(
+                text="➕ Ավելացնել ապրանք",
+                callback_data="add_product"
+            )],
+            [InlineKeyboardButton(
+                text="🗑 Ջնջել ապրանք",
+                callback_data="delete_product"
+            )],
+            [InlineKeyboardButton(
+                text="📦 Ապրանքների ցանկ",
+                callback_data="products"
+            )]
+        ])
+    )
+
+
+@dp.callback_query(F.data == "add_product")
+async def add_product_start(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        await call.answer("Թույլտվություն չկա։", show_alert=True)
+        return
+
+    await state.set_state(AdminState.name)
+    await call.message.answer("Գրեք ապրանքի անունը։")
+    await call.answer()
+
+
+@dp.message(AdminState.name)
+async def add_name(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+
+    await state.update_data(name=message.text)
+    await state.set_state(AdminState.price)
+    await message.answer("Գրեք ապրանքի գինը USD-ով։")
+
+
+@dp.message(AdminState.price)
+async def add_price(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+
+    try:
+        price = Decimal(message.text)
+        if not price.is_finite() or price <= 0:
+            raise ValueError()
+    except Exception:
+        await message.answer("Գրեք ճիշտ դրական թիվ։")
+        return
+
+    await state.update_data(price=float(price))
+    await state.set_state(AdminState.photo)
+    await message.answer("📸 Ուղարկեք ապրանքի նկարը։")
+
+
+@dp.message(AdminState.photo, F.photo)
+async def add_photo(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+
+    data = await state.get_data()
+    photo_id = message.photo[-1].file_id
+
+    await db.add_product(
+        data["name"],
+        data["price"],
+        photo_id
+    )
+
     await state.clear()
-    await m.answer("✅ Պահպանվեց։", reply_markup=PANEL)
+    await message.answer("✅ Ապրանքը հաջողությամբ ավելացվեց։")
 
 
-# ---------- գործարկում ----------
-async def health_server():
-    """Render-ի web service-ը պահանջում է բաց պորտ։"""
-    app = web.Application()
-    app.router.add_get("/", lambda _: web.Response(text="ok"))
-    runner = web.AppRunner(app)
-    await runner.setup()
-    await web.TCPSite(runner, "0.0.0.0", int(os.getenv("PORT", "10000"))).start()
+@dp.message(AdminState.photo)
+async def photo_required(message: Message):
+    await message.answer("Խնդրում եմ ուղարկել նկարը Telegram-ի միջոցով։")
+
+
+@dp.callback_query(F.data == "delete_product")
+async def delete_start(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        await call.answer("Թույլտվություն չկա։", show_alert=True)
+        return
+
+    await state.set_state(AdminState.delete_id)
+    await call.message.answer("Գրեք ջնջվող ապրանքի ID-ն։")
+    await call.answer()
+
+
+@dp.message(AdminState.delete_id)
+async def delete_finish(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+
+    if not message.text.isdigit():
+        await message.answer("Մուտքագրեք թվային ID։")
+        return
+
+    await db.delete_product(int(message.text))
+    await state.clear()
+    await message.answer("🗑 Ապրանքը ջնջվեց։")
+
+
+async def payment_monitor():
+    while True:
+        try:
+            orders = await db.pending_orders()
+
+            for order in orders:
+                txid = await check_dash_payment(
+                    ADDRESS,
+                    order["dash"]
+                )
+
+                if txid:
+                    await db.confirm_payment(order["id"], txid)
+
+                    await bot.send_message(
+                        order["user_id"],
+                        f"✅ Վճարումը հաստատվեց։\n"
+                        f"Պատվեր №{order['id']}\n"
+                        f"Գործարք՝ {txid}"
+                    )
+
+                    for admin_id in ADMIN_IDS | admin_sessions:
+                        try:
+                            await bot.send_message(
+                                admin_id,
+                                f"💎 Նոր վճարված պատվեր №{order['id']}"
+                            )
+                        except Exception:
+                            pass
+
+        except Exception as error:
+            print("Payment monitor error:", error)
+
+        await asyncio.sleep(30)
 
 
 async def main():
-    logging.basicConfig(level=logging.INFO)
-    bot = Bot(TOKEN)
-    dp = Dispatcher()
-    # /cancel-ը և /start-ը router-ում են, ադմինի state handler-ները "/" տեքստ չեն ընդունում
-    dp.include_routers(admin, router)
-    await health_server()
-    await bot.delete_webhook()
-    await dp.start_polling(bot)
+    await db.init_db()
+
+    monitor = asyncio.create_task(payment_monitor())
+
+    try:
+        await dp.start_polling(bot)
+    finally:
+        monitor.cancel()
+        await bot.session.close()
 
 
 if __name__ == "__main__":
