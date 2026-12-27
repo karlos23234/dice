@@ -5,7 +5,21 @@ from datetime import datetime, timedelta, timezone
 from config import DATABASE
 
 
-async def init_db():
+async def try:
+    await db.execute("""
+        ALTER TABLE inventory
+        ADD COLUMN weight TEXT DEFAULT '0.5'
+    """)
+except Exception:
+    pass
+        if "weight" not in column_names:
+            await db.execute("""
+                ALTER TABLE inventory
+                ADD COLUMN weight TEXT DEFAULT 'legacy'
+            """)
+
+        await db.commit()
+
     async with aiosqlite.connect(DATABASE) as db:
 
         await db.execute("""
@@ -119,29 +133,45 @@ async def balance(user_id):
             return float(row[0]) if row else 0.0
 
 
-async def add_inventory(file_ids, city, district, price):
+async def add_inventory(
+    file_ids,
+    city,
+    district,
+    price,
+    weight="legacy"
+):
     now = datetime.now(timezone.utc).isoformat()
 
     async with aiosqlite.connect(DATABASE) as db:
         for file_id in file_ids:
             await db.execute("""
                 INSERT INTO inventory
-                (file_id, city, district, price, created_at)
-                VALUES (?, ?, ?, ?, ?)
-            """, (file_id, city, district, price, now))
+                (file_id, city, district, price, created_at, weight)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                file_id,
+                city,
+                district,
+                price,
+                now,
+                str(weight)
+            ))
 
         await db.commit()
 
 
-async def get_districts(city):
+async def get_inventory(city, district, weight=None):
     async with aiosqlite.connect(DATABASE) as db:
+
         async with db.execute("""
-            SELECT district, COUNT(*), MIN(price)
+            SELECT id, file_id, price
             FROM inventory
-            WHERE city=? AND status='available'
-            GROUP BY district
-            ORDER BY district
-        """, (city,)) as cur:
+            WHERE city=?
+            AND district=?
+            AND weight=?
+            AND status='available'
+            ORDER BY id
+        """, (city, district, str(weight))) as cur:
             return await cur.fetchall()
 
 
@@ -389,3 +419,14 @@ async def set_admin_pin(new_pin):
         """, (str(new_pin),))
 
         await db.commit()
+       
+        async def get_weights():
+    async with aiosqlite.connect(DATABASE) as db:
+        async with db.execute("""
+            SELECT DISTINCT weight
+            FROM inventory
+            WHERE status='available'
+            AND weight IN ('0.5', '1')
+            ORDER BY weight
+        """) as cur:
+            return await cur.fetchall()
